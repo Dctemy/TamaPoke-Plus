@@ -10,6 +10,7 @@ Inputs (all optional, whatever is missing is skipped and shows as "not built" on
   --mons       folder with pNNN.bin / psNNN.bin (+ thumbs.bin)   default tools/sdcard/mons  (made by pack_pmd.py / pack_range.py)
   --music      folder with battle.pcm / win.pcm                  default music/             (made by make_music.py)
   --out        default web/
+  --firmware-only  copy only the firmware parts + manifest (the release workflow uses it)
   --no-music   build without the music pack (public builds; the songs are Nintendo's, keep them local)
 
 Output: web/manifest.json, web/firmware/{bootloader,partitions,boot_app0,app}.bin, web/packs/index.json, web/packs/region0..4.pack, web/packs/music.pack
@@ -42,6 +43,7 @@ def main():
     ap.add_argument("--mons", default=os.path.join(ROOT, "tools", "sdcard", "mons"))
     ap.add_argument("--music", default=os.path.join(ROOT, "music"))
     ap.add_argument("--out", default=os.path.join(ROOT, "web"))
+    ap.add_argument("--firmware-only", action="store_true", help="only copy the firmware parts + manifest (used by the release workflow, which has no Gen 2-5 sprites)")
     ap.add_argument("--no-music", action="store_true", help="leave the music pack out (use this for a public build: the songs are not ours to publish)")
     a = ap.parse_args()
     os.makedirs(os.path.join(a.out, "packs"), exist_ok=True)
@@ -61,6 +63,10 @@ def main():
         print("firmware: app %.0f KB" % (os.path.getsize(os.path.join(a.out, "firmware", "app.bin")) / 1024))
     else:
         print("no exported binaries in %s: compile first (Sketch > Export Compiled Binary). Keeping the old firmware/manifest." % a.build)
+
+    if a.firmware_only:
+        print("firmware only: packs left untouched")
+        return
 
     index = {"version": a.version, "regions": [], "music": None}
     have = {}

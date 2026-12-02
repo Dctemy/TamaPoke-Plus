@@ -1,0 +1,83 @@
+name: Release web installer
+
+# Push a tag like v1.1 (git tag v1.1 && git push origin v1.1) or run it by hand from the Actions tab.
+# It compiles the firmware, puts the four flashable parts + manifest.json into web/ on main, and attaches them to a
+# GitHub Release. GitHub Pages then serves the new version. The sprite packs are NOT rebuilt here (they do not
+# change with the firmware; rebuild them locally with tools/build_web.py when you change sprites).
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number, e.g. 1.1"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: v
+        run: |
+          if [ -n "${{ github.event.inputs.version }}" ]; then V="${{ github.event.inputs.version }}"; else V="${GITHUB_REF_NAME#v}"; fi
+          echo "num=$V" >> "$GITHUB_OUTPUT"
+          echo "tag=v$V" >> "$GITHUB_OUTPUT"
+
+      - name: Stamp the version into the firmware
+        run: sed -i 's/^#define FW_VERSION .*/#define FW_VERSION "${{ steps.v.outputs.num }}"/' TamaPoke.ino
+
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+
+      # Same core version and libraries as ci.yml
+      - name: Install ESP32 core and libraries
+        run: |
+          arduino-cli config init --additional-urls https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json
+          arduino-cli core update-index
+          arduino-cli core install esp32:esp32@3.3.10
+          arduino-cli lib install "GFX Library for Arduino" SensorLib XPowersLib U8g2
+
+      - name: Compile and export
+        run: >
+          arduino-cli compile --export-binaries
+          --fqbn "esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB"
+          .
+
+      - name: Build the installer files (firmware parts + manifest)
+        run: python3 tools/build_web.py --firmware-only --no-music --version "Plus ${{ steps.v.outputs.num }}" --out "$RUNNER_TEMP/web_out"
+
+      - name: Commit them to main
+        run: |
+          cp TamaPoke.ino "$RUNNER_TEMP/TamaPoke.ino"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git fetch origin main
+          git checkout -f -B main origin/main
+          cp "$RUNNER_TEMP/TamaPoke.ino" TamaPoke.ino
+          cp "$RUNNER_TEMP"/web_out/firmware/*.bin web/firmware/
+          cp "$RUNNER_TEMP/web_out/manifest.json" web/manifest.json
+          python3 - <<'PY'
+          import json, os
+          p = "web/packs/index.json"
+          if os.path.exists(p):
+              d = json.load(open(p)); d["version"] = "Plus ${{ steps.v.outputs.num }}"
+              json.dump(d, open(p, "w"), indent=1)
+          PY
+          git add TamaPoke.ino web/firmware web/manifest.json web/packs/index.json
+          git diff --cached --quiet || git commit -m "Release ${{ steps.v.outputs.tag }}: web installer firmware"
+          git push origin main
+
+      - name: Attach the firmware to a GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.v.outputs.tag }}
+          name: TamaPoke Plus ${{ steps.v.outputs.num }}
+          generate_release_notes: true
+          files: |
+            ${{ runner.temp }}/web_out/firmware/*.bin
