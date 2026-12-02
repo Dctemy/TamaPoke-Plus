@@ -25,3 +25,16 @@ tools/build/
 # local firmware export directory and Python environment
 /out/
 .venv/
+
+# --- TamaPoke Plus ---
+# the Nintendo songs used for local testing are not ours to publish; keep them local
+music/
+web/packs/music.pack
+# downloaded PokeAPI CSV files (tools/gen_bdex.py, gen_moves.py re-download them)
+tools/pokeapi_csv/
+# merged flash images wipe the NVS; the installer uses the four parts
+web/firmware/firmware.bin
+*.merged.bin
+# Gen 2-5 sprites are published as web/packs/*.pack; regenerate the raw files with tools/pack_range.py
+# (the original Gen 1 files that were already tracked stay tracked)
+tools/sdcard/mons/

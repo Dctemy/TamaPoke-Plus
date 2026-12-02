@@ -1,13 +1,137 @@
-# TamaPoke
+# TamaPoke Plus
 
-[![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://socquique.github.io/TamaPoke/web/)
-[![MakerWorld](https://img.shields.io/badge/MakerWorld-3D%20case-00AE42?logo=bambulab&logoColor=white)](https://makerworld.com/es/models/2937822-tamapoke-a-pokemon-pokeball-tamagotchi)
+[![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://dctemy.github.io/TamaPoke-Plus/web/)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Firmware](https://img.shields.io/badge/firmware-v1.17-8A2BE2)
-[![CI](https://github.com/socquique/TamaPoke/actions/workflows/ci.yml/badge.svg)](https://github.com/socquique/TamaPoke/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/Plus-1.0-8A2BE2)
+![Pokedex](https://img.shields.io/badge/pok%C3%A9dex-649%20(Gen%201--5)-FFCB05)
 ![Code](https://img.shields.io/badge/code-CC%20BY--NC--SA%204.0-blue)
-![Languages](https://img.shields.io/badge/languages-9-FFCB05)
-[![Stars](https://img.shields.io/github/stars/socquique/TamaPoke?style=flat&logo=github&color=yellow)](https://github.com/socquique/TamaPoke/stargazers)
+
+**TamaPoke Plus** is a fork of **[socquique/TamaPoke](https://github.com/socquique/TamaPoke)**, the Pokémon
+tamagotchi for the Waveshare ESP32-S3-Touch-AMOLED-1.75 (round 466×466 screen). Everything of the original is
+still here (raising, evolving, the care loop, the 9 languages...); Plus adds a full battle game on top of it,
+Gen 1-5 (649 species), and a better web installer.
+
+> Personal, non-commercial fan project. Code: CC BY-NC-SA 4.0 (same as the original). Sprites: PMD SpriteCollab
+> (CC BY-NC). Pokémon © Nintendo / Game Freak / The Pokémon Company. Not affiliated with them. See [Credits](#credits-and-license).
+
+## What Plus adds
+
+| | |
+|---|---|
+| **Wild battles** | Turn-based fights with type matchups, real moves (name, type, power, accuracy, PP) and real level-up learnsets for all 649 species. Catch what you beat. |
+| **40 gyms** | Eight per region (Kanto, Johto, Hoenn, Sinnoh, Unova) with badges and loot. |
+| **Gen 1-5 everywhere** | Pick which regions can show up in the wild (pool picker); species 152-649 come from the sprite packs. |
+| **Party, Box and Bag** | 6 in the party, 36 in the box, items; mini-sprites in every list. |
+| **Moves page** | Swipe up for the card, then swipe right: the 4 moves your Pokémon knows. Tap a slot, then pick what to learn in its place. |
+| **Pokédex by region** | Swipe left: choose a region first, then page through its Pokémon. Registered ones show their sprite. |
+| **Player profile** | Swipe down (clock), then swipe left: your name (tap to edit), wins/losses, catches, badges, Pokédex progress, cycles and farewells. |
+| **Medals** | 30 achievements (battles, catches, badges, Pokédex milestones, each region complete, shiny, first cycle, good/bad farewell...) plus your pet's own 8 medals, all in one grid. Tap a medal for what it asks. A banner and a jingle announce new ones. |
+| **Farewell goes to the Box** | When a pet's cycle ends with the farewell, that Pokémon is added to your Box (level, genes, name kept). A runaway is not boxed. |
+| **Sound** | Battle theme (loop), victory jingle and an 8-bit "womp womp" for a loss. The songs are **not included** in this repo, see [Music](#music-bring-your-own). |
+| **Same look in every menu** | One shared style: two text sizes, pill buttons, cream cards, page dots. |
+| **Web installer 2.0** | Flash the firmware and choose the region sprite packs in the browser. |
+
+Render previews (made on a PC from the real UI code, not photos of the device):
+
+| | | |
+|---|---|---|
+| ![Battle hub](docs/img/preview_hub.png) | ![Fight](docs/img/preview_battle_screens.png) | ![Party and box](docs/img/preview_party_screens.png) |
+| ![Moves page](docs/img/preview_moves_page.png) | ![Menus](docs/img/preview_menus_1.png) | ![Player profile](docs/img/preview_profile.png) |
+
+## Quick start (no tools needed)
+
+You need Chrome or Edge on a computer, and a USB-C **data** cable.
+
+1. Open the **[web installer](https://dctemy.github.io/TamaPoke-Plus/web/)**.
+2. **Install firmware** and pick the board's serial port. Leave "Erase device" **unticked** to keep your pet, party and box (only the app is replaced). Tick it for a fresh start.
+3. Close that tab/dialog, then in step 2 tick the **region packs** you want (Kanto is the original 151; each of the others is 27-40 MB) and press **Connect board** and then **Load selected packs**. It takes a few minutes per region. Packs already on the board are skipped, so you can come back later and add more.
+4. Press PWR to restart. Swipe right on the main screen for the battle hub.
+
+> Species of a region whose pack you did not load simply have no sprite; they stay locked in the wild pool picker.
+
+## How to play the new parts
+
+| Gesture on the main screen | What opens |
+|---|---|
+| Swipe **right** | Battle hub: wild battle, gyms, party, box, bag, region pool |
+| Swipe **left** | Pokédex: choose a region, then browse its slides |
+| Swipe **up** | Pet card. Swipe sideways between its pages: **Moves** · Profile (streak, bond, age) · Stats · Progress (the four dots at the bottom) |
+| Swipe **down** | Clock/settings. From there swipe **left** (or tap the two dots at the top) for the **Player** page and its **Medals** |
+
+- **Wild battle:** choose Wild in the hub, fight with your active Pokémon (the one you raise), catch or run. Winning gives loot and nudges your pet's mood.
+- **Gyms:** pick a region and a gym; the first win gives the badge. Locked gyms say what is missing (usually a data file, see below).
+- **Changing moves:** card → swipe right to the Moves page → tap one of the 4 slots → tap the move to learn. Empty slots mean that species has learned fewer than 4 by its level.
+- **Player name:** Player page → tap the name card → type → OK.
+- **Farewell:** when the farewell ceremony starts the Pokémon is copied to the first free Box slot (or a free party slot if the Box is full; if both are full it cannot be kept).
+
+## Build it yourself
+
+Everything is generated by scripts in `tools/` (needs Python 3 and `pip install pillow`; internet the first time):
+
+```bash
+python3 tools/gen_dex.py                 # dex.h (types, catch rates) - as in the original, with the battle columns
+python3 tools/gen_bdex.py                # bdex.h  : stats/types/evolutions for the 649 species (PokeAPI CSV)
+python3 tools/gen_moves.py               # movedb.h: real moves + learnsets, Gen 1-5 (PokeAPI CSV)
+python3 tools/pack_range.py 152-649      # sprites of Gen 2-5 (hours; resumable) -> tools/sdcard/mons
+```
+
+Then open `TamaPoke.ino` in the Arduino IDE (same board settings as the original, see below) and upload.
+Without `bdex.h` / `movedb.h` the firmware still compiles: Gen 2-5 stay locked and moves fall back to per-type ladders.
+
+`PmdMon::load()` takes an `int16_t` dex number (Gen 2-5 go past 255); `sdmon.h` / `sdmon.cpp` in this repo already have it.
+
+### Publishing your own web installer
+
+```bash
+# Arduino IDE 2: Sketch > Export Compiled Binary (creates build/esp32.esp32.esp32s3/)
+python3 tools/build_web.py --version "Plus 1.1" --no-music
+# then commit web/ and serve it with GitHub Pages
+```
+
+`build_web.py` copies the four firmware parts (bootloader, partitions, boot_app0, app: **not** the merged image, which would wipe the saved game), writes `web/manifest.json`, and packs the sprites into one file per region under `web/packs/`. See [`web/README.md`](web/README.md).
+
+### Music (bring your own)
+
+The battle and victory songs are Nintendo's, so they are **not** in this repo or the public installer. To use music, convert your own files:
+
+```bash
+python3 tools/make_music.py my_battle.mp3  music/battle.pcm
+python3 tools/make_music.py my_victory.mp3 music/win.pcm --seconds 4
+python3 tools/build_web.py --version "Plus 1.0"      # without --no-music: adds a "Battle music" pack for your own copy of the page
+```
+
+Needs ffmpeg. The files end up on the board as `/mons/battle.pcm` and `/mons/win.pcm` (the board's `PUT` command cannot create folders). They are 8-bit 16 kHz mono (1 s = 16 KB) and play from PSRAM. Without them the game is silent in fights except for the sound effects.
+
+### Tests
+
+The game logic of Plus (battle engine, move data, party/box storage, gyms, loot, sound queue, profile and achievements) has host tests that need no board:
+
+```bash
+bash test/plus/run.sh
+```
+
+The original suite (`test/run_tests.sh`) is unchanged.
+
+## Where things are (Plus files)
+
+- `battle_core.*` - the battle engine (types, damage, turns, catching)
+- `battle_data.*`, `species_db.*`, `bdex.h`, `movedb.h`, `gym_data.*` - species, moves, learnsets, gyms
+- `battle_ui.*`, `party_ui.*`, `moves_ui.*`, `profile_ui.*`, `menu_look.h`, `ui_common.h` - the screens (one shared look)
+- `battle_glue.*` - the only part that knows the pet; hooks the screens into `TamaPoke.ino`
+- `party_store.*` - party, box, bag, Pokédex extension (152-649), profile and achievements in NVS (`tpkbox`)
+- `profile.*` - the 30 achievements (pure logic)
+- `battle_sfx.*`, `battle_loot.*` - the sound queue and the loot tables
+- `tools/gen_bdex.py`, `gen_moves.py`, `pack_range.py`, `make_music.py`, `build_web.py` - data and release pipeline
+- `web/` - installer page + `packs/` (generated)
+- `docs/img/` - the render previews above
+
+---
+
+# Original TamaPoke documentation
+
+Everything below is the original project's README, still valid for the care loop, hardware, libraries and boards.
+Differences in Plus: the card has Moves · Profile · Stats · Progress pages (the old Medals page moved into the Player menu),
+and the web installer works as described above.
 
 A gen-1-Pokémon-inspired tamagotchi for the
 **Waveshare ESP32-S3-Touch-AMOLED-1.75** (round 466×466 AMOLED, CO5300 driver

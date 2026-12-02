@@ -3,10 +3,33 @@
 All notable changes to the firmware. Versions match the number shown at the
 bottom of the clock/settings screen (swipe down) and `web/manifest.json`.
 
-Updating from the [web installer](https://socquique.github.io/TamaPoke/web/)
+Updating from the [web installer](https://dctemy.github.io/TamaPoke-Plus/web/)
 **without** ticking "Erase device" keeps your Pokémon.
 
 ## [Unreleased]
+
+## [Plus 1.0] - 2026-12-02
+
+Fork of TamaPoke v1.22 (socquique/TamaPoke).
+
+### Added
+
+- **Battles:** wild battles with type matchups, real moves and learnsets for Gen 1-5 (649 species), catching, loot.
+- **40 gyms** (8 per region, Kanto to Unova) with badges.
+- **Party (6), Box (36) and Bag**, with mini-sprites; region wild-pool picker.
+- **Moves page** on the pet card (left of Profile): view and change the 4 moves.
+- **Pokédex by region** (chooser first, then the slides); species 152-649 from the sprite packs.
+- **Player profile** in the clock menu: editable name, stats and a **Medals** grid with 30 achievements plus the pet's 8 medals; banner + jingle on new ones.
+- **Farewell goes to the Box:** the Pokémon is kept when its cycle ends with the farewell (not on runaway).
+- **Music hooks:** battle loop, victory jingle (from `/mons/*.pcm`, bring your own) and a synthesised 8-bit lose sound.
+- **Web installer:** region sprite packs (`web/packs/`), `tools/build_web.py`.
+- Tools: `gen_bdex.py`, `gen_moves.py`, `pack_range.py`, `make_music.py`; host tests under `test/plus/`.
+
+### Changed
+
+- All battle/party/profile menus share one look (`menu_look.h`): two text sizes, pill buttons, cream cards, dots.
+- The pet card lost its Medals page (now in the Player menu); it has 3 pages plus Moves.
+- `PmdMon::load` takes an `int16_t` dex number; `dex.h` has the extra battle columns (`tools/gen_dex.py`).
 
 ## [1.22] - 2026-11-23
 

@@ -4,6 +4,9 @@
 #include <Wire.h>
 #include <ESP_I2S.h>
 #include <Preferences.h>
+#include <FS.h>
+#include <SD_MMC.h>
+#include <LittleFS.h>
 
 #if HAS_AUDIO
 
@@ -115,11 +118,14 @@ static const Note N_MEDAL[]  = {{784, 70}, {0, 25}, {784, 70}, {0, 25}, {1047, 2
 static const Note N_DENY[]   = {{300, 110}, {200, 170}};
 static const Note N_BYE[]    = {{784, 150}, {659, 150}, {523, 280}};
 static const Note N_LEVEL[]  = {{784, 70}, {1047, 130}};
+// derrota: trombon triste de 8 bits ("womp, womp, womp, wooomp" con vibrato al final)
+static const Note N_LOSE[]   = {{311, 200}, {0, 20}, {294, 200}, {0, 20}, {277, 200}, {0, 20},
+                                {262, 90}, {252, 90}, {262, 90}, {252, 90}, {262, 90}, {248, 90}, {244, 90}, {233, 160}};
 
 struct SfxDef { const Note *n; uint8_t len; };
 static const SfxDef SFX[SFX_COUNT] = {
   {N_TAP, 1}, {N_EAT, 3}, {N_PLAY, 2}, {N_HEART, 2}, {N_HATCH, 4},
-  {N_EVOLVE, 5}, {N_MEDAL, 5}, {N_DENY, 2}, {N_BYE, 3}, {N_LEVEL, 2},
+  {N_EVOLVE, 5}, {N_MEDAL, 5}, {N_DENY, 2}, {N_BYE, 3}, {N_LEVEL, 2}, {N_LOSE, 14},
 };
 
 static int16_t buf[256 * 2];  // estéreo intercalado (L=R)
@@ -149,16 +155,81 @@ static void playTone(uint16_t f, uint16_t ms) {
   }
 }
 
+// ---- musica: el fichero entero se carga a PSRAM (1,4 MB para 90 s) y se reproduce desde ahi ----
+static const char *const MUS_FILE[MUS_COUNT] = {"/mons/battle.pcm", "/mons/win.pcm"};
+static volatile uint8_t gMusWant = 0xFF;  // pista pedida (0xFF = ninguna)
+static volatile bool gMusLoop = false;
+static uint8_t gMusCur = 0xFF;
+static uint8_t *gMusBuf = nullptr;
+static uint32_t gMusLen = 0, gMusPos = 0;
+static int16_t gMusOut[256 * 2];
+
+static void musFree() {
+  if (gMusBuf) { free(gMusBuf); gMusBuf = nullptr; }
+  gMusLen = gMusPos = 0;
+}
+
+static bool musLoad(uint8_t t) {
+  File f = SD_MMC.open(MUS_FILE[t], FILE_READ);   // la SD o, en la 1.75C, la flash: se prueba uno y luego el otro
+  if (!f) f = LittleFS.open(MUS_FILE[t], "r");
+  if (!f) return false;
+  size_t n = f.size();
+  if (n < 1024 || n > 3 * 1024 * 1024) { f.close(); return false; }
+  uint8_t *b = (uint8_t *)ps_malloc(n);
+  if (!b) { f.close(); return false; }
+  size_t got = 0;
+  while (got < n) {
+    size_t r = f.read(b + got, (n - got) > 8192 ? 8192 : (n - got));
+    if (r == 0) break;
+    got += r;
+    vTaskDelay(1);                                 // deja respirar al resto de tareas
+  }
+  f.close();
+  if (got != n) { free(b); return false; }
+  gMusBuf = b; gMusLen = (uint32_t)n; gMusPos = 0;
+  return true;
+}
+
+// un paso de musica: carga/descarga si cambio la pista pedida y escribe un bloque de 256 muestras
+static void musicStep() {
+  uint8_t want = gMusWant;
+  if (!gOn || gSleeping) { musFree(); gMusCur = 0xFF; gMusWant = 0xFF; return; }
+  if (want != gMusCur) {
+    musFree();
+    gMusCur = want;
+    if (want != 0xFF && !musLoad(want)) { gMusCur = 0xFF; gMusWant = 0xFF; }
+    return;
+  }
+  if (!gMusBuf) return;
+  if (gMusPos >= gMusLen) {
+    if (gMusLoop) gMusPos = 0;
+    else { musFree(); gMusCur = 0xFF; gMusWant = 0xFF; return; }
+  }
+  uint32_t n = gMusLen - gMusPos;
+  if (n > 256) n = 256;
+  const int16_t gain = (int16_t)(sfxAmp(gVol) / 80);
+  for (uint32_t i = 0; i < n; i++) {
+    int16_t s = (int16_t)(((int)gMusBuf[gMusPos + i] - 128) * gain);
+    gMusOut[i * 2] = s; gMusOut[i * 2 + 1] = s;
+  }
+  gMusPos += n;
+  i2s.write((uint8_t *)gMusOut, n * 4);            // bloquea ~16 ms: es el ritmo de la reproduccion
+}
+
 static void audioTask(void *) {
   uint8_t id;
   for (;;) {
-    if (xQueueReceive(gQ, &id, portMAX_DELAY) && gOn && !gSleeping && gReady &&
-        id < SFX_COUNT) {
-      const SfxDef &d = SFX[id];
-      // el NS4150B tarda mas de 8 ms en estabilizarse: si se acaba de encender, el efecto espera
-      int32_t since = (int32_t)(millis() - gAmpOnAt);
-      if (since >= 0 && since < 50) vTaskDelay(pdMS_TO_TICKS(50 - since));
-      for (uint8_t i = 0; i < d.len; i++) playTone(d.n[i].f, d.n[i].ms);
+    bool music = gMusWant != 0xFF || gMusBuf;
+    if (xQueueReceive(gQ, &id, music ? 0 : portMAX_DELAY)) {
+      if (gOn && !gSleeping && gReady && id < SFX_COUNT) {
+        const SfxDef &d = SFX[id];
+        // el NS4150B tarda mas de 8 ms en estabilizarse: si se acaba de encender, el efecto espera
+        int32_t since = (int32_t)(millis() - gAmpOnAt);
+        if (since >= 0 && since < 50) vTaskDelay(pdMS_TO_TICKS(50 - since));
+        for (uint8_t i = 0; i < d.len; i++) playTone(d.n[i].f, d.n[i].ms);
+      }
+    } else if (music) {
+      musicStep();
     }
   }
 }
@@ -202,6 +273,21 @@ void sfxPlay(uint8_t id) {
   }
 }
 
+void musicPlay(uint8_t track, bool loop) {
+  if (!gReady || !gOn || !gQ || track >= MUS_COUNT) return;
+  if (gMusWant == track && gMusLoop == loop) return;   // ya suena (o esta cargando)
+  gMusLoop = loop;
+  gMusWant = track;
+  updateAmplifierPower();
+  uint8_t wake = 0xFF;                                 // despierta a la tarea (el id no es un efecto)
+  xQueueSend(gQ, &wake, 0);
+}
+void musicStop() {
+  gMusWant = 0xFF;
+  if (gQ) { uint8_t wake = 0xFF; xQueueSend(gQ, &wake, 0); }
+}
+bool musicPlaying() { return gMusBuf != nullptr && gMusCur != 0xFF; }
+
 void audioSetEnabled(bool on) {
   gOn = on;
   updateAmplifierPower();
@@ -239,6 +325,9 @@ static bool gOn = true;
 static uint8_t gVol = 0;  // solo en RAM: sin altavoz no hay nada que persistir
 void audioBegin() {}
 void sfxPlay(uint8_t) {}
+void musicPlay(uint8_t, bool) {}
+void musicStop() {}
+bool musicPlaying() { return false; }
 void audioSetEnabled(bool on) { gOn = on; }
 bool audioEnabled() { return gOn; }
 void audioSetVolume(uint8_t level) { gVol = level % VOL_LEVELS; }

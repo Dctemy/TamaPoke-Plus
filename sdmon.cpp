@@ -18,7 +18,7 @@ bool sdReady = false;
 bool sdDirty = false;
 SdThumbs thumbs;
 
-bool PmdMon::load(uint8_t dexNum, bool shiny) {
+bool PmdMon::load(int16_t dexNum, bool shiny) {
   unload();
   if (!sdReady) return false;
 
@@ -202,7 +202,7 @@ bool sdBegin() {
 #endif
 }
 
-bool SdMon::load(uint8_t dexNum, bool shiny) {
+bool SdMon::load(int16_t dexNum, bool shiny) {
   unload();
   if (!sdReady) return false;
 

@@ -12,7 +12,8 @@ This project is not affiliated with or endorsed by any of those companies.
 | Resource | Source | Use in the project |
 |---|---|---|
 | **All sprites** (idle, walk, sleep, eat, hurt, attack…) | [PMD Sprite Collaboration (PMDCollab/SpriteCollab)](https://github.com/PMDCollab/SpriteCollab) | Mystery-Dungeon-style animated sprites used everywhere: main screen, stat card, minigame, and the Pokédex grid + detail view |
-| **Gen 1 base stats** | [PokéAPI](https://pokeapi.co) | Real ATK/DEF/SPD/HP for each species |
+| **Base stats, types, evolutions, moves and level-up learnsets (Gen 1-5)** | [PokéAPI](https://pokeapi.co) (CSV data) | Real ATK/DEF/SPD/HP and types of the 649 species (`bdex.h`), the move table and learnsets (`movedb.h`) |
+| **Gen 2-5 sprites** | [PMD SpriteCollab](https://github.com/PMDCollab/SpriteCollab) | Same pipeline as Gen 1 (`tools/pack_range.py`) |
 
 The **SpriteCollab** sprites are the work of its community of artists under their
 own terms (Creative Commons Attribution-NonCommercial 4.0). Per-species/per-author
@@ -39,3 +40,11 @@ Huge thanks to that whole community for an enormous amount of work.
 | Web installer | [ESP Web Tools](https://esphome.github.io/esp-web-tools/) (Nabu Casa) |
 
 TamaPoke's own code (firmware and tools) is original work.
+
+## TamaPoke Plus
+
+TamaPoke Plus is a fork of [socquique/TamaPoke](https://github.com/socquique/TamaPoke) (CC BY-NC-SA 4.0) and keeps its license.
+The battle, party, box, profile and achievement code and the web installer pages are new in the fork.
+
+The battle and victory songs used by the author's own build are **Nintendo's** and are deliberately **not** distributed
+here; `tools/make_music.py` converts music you provide yourself.

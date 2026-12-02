@@ -20,6 +20,7 @@
 #include <Wire.h>
 #include "Arduino_GFX_Library.h"
 #include "pin_config.h"  // pines + capacidades de placa (pin_config.h / board.h); antes que el driver de tactil
+#include "battle_glue.h"
 #if TOUCH_POLLING
 #include "TouchDrvGT911.hpp"
 #else
@@ -53,7 +54,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "1.22"
+#define FW_VERSION "1.0"
 
 #if defined(BOARD_GUITION_4848S040)
 // ST7701S: la secuencia de init viaja por SPI de 3 hilos y los pixels por el
@@ -176,16 +177,20 @@ PmdMon galleryPmd;  // sprite grande de la vista detalle de la galeria (PMD/TPK2
 // galeria pokedex
 bool galleryOpen = false;
 bool galleryDirty = false;
-int galleryPage = 0;        // 10 paginas de 16
+int galleryPage = 0;        // paginas de 16 dentro de la region
+int8_t galleryRegion = -1;  // -1 = pantalla de eleccion de region; 0..4 Kanto..Unova
 int16_t galleryDetail = 0;  // dex en vista detalle, 0 = rejilla
 
 bool screenOff = false;       // original 1.75: single PWR; 1.75C: triple-press lock
 uint8_t userDim = 0;          // nivel de brillo de ajustes (power.h): 0 alto, 1 medio, 2 bajo
 bool cardOpen = false;        // ficha del bicho (deslizar vertical)
 bool kbOpen = false;          // teclado para renombrar al bicho
+bool kbPlayer = false;        // el teclado edita el nombre del jugador (menu del reloj), no el del bicho
+uint32_t achToastUntil = 0;   // aviso de logro conseguido en la pantalla principal
+char achToast[24] = "";
 char nameBuf[12] = "";
 uint8_t nameLen = 0;
-uint8_t cardPage = 0;         // 0 perfil, 1 stats+medallas
+uint8_t cardPage = 0;         // 0 perfil, 1 stats, 2 progreso (las medallas viven ahora en el menu del jugador)
 bool clockOpen = false;       // pantalla de ajuste de hora (deslizar abajo)
 int clockH = 12, clockM = 0;  // hora en edicion
 
@@ -463,7 +468,7 @@ void setup() {
   // monitor serie abierto en el host (el bufer TX del USB CDC se llena
   // y nadie lo vacia) -> con timeout 0 los mensajes se descartan
   Serial.setTxTimeoutMs(0);
-  Serial.printf("TamaPoke fw v%s (%s)\n", FW_VERSION, BOARD_NAME);
+  Serial.printf("TamaPoke Plus fw v%s (%s)\n", FW_VERSION, BOARD_NAME);
   loadLang();  // idioma guardado (ES por defecto)
   Wire.begin(IIC_SDA, IIC_SCL);
   // CST9217 (tactil), AXP2101 (PMU) y PCF85063 (RTC) comparten este bus I2C.
@@ -564,6 +569,7 @@ void setup() {
   pet.syncClock(e);
 
   audioBegin();  // ES8311 + I2S + amplificador (suena un jingle de arranque)
+  profileSetMedalText([](int i) -> const char * { return medalDesc(i); });  // textos propios de las 8 medallas del bicho
 
 #if BOARD_AMOLED_175C
   pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
@@ -605,6 +611,13 @@ void loop() {
   // Aqui cubre todas las vias: el boton de luz, el sueno nocturno y el que llega
   // aplicado desde la progresion offline.
   audioSetSleeping(pet.sleeping);
+
+  petLifecycleTick(pet);   // despedida -> caja, contadores de ciclo, logros
+  if (!gameOpen && !galleryOpen && !kbOpen && !sackOpen && !battleOpen && !clockOpen && !cardOpen && !pet.ceremony &&
+      (int32_t)(now - achToastUntil) >= 0) {
+    int a = profilePoll(achToast, sizeof achToast);
+    if (a >= 0) { achToastUntil = now + 3500; sfxPlay(SFX_MEDAL); }
+  }
 
   // avisa con un sonido cuando el bicho pasa a estar listo para evolucionar
   // (incluye el caso de cumplir al despertar). canEvolveNow es false durmiendo.
@@ -717,7 +730,7 @@ PowerCtx powerCtx(uint32_t now) {
   c.screenOff = c.screenOff || screenLock.blank(now);
 #endif
   c.sleeping = pet.sleeping;
-  c.gameOpen = gameOpen || sackOpen;
+  c.gameOpen = gameOpen || sackOpen || battleOpen;
   c.usb = usbPresent();
   c.charging = batCharging();
   c.batPct = batPercent();
@@ -856,6 +869,7 @@ void handleSerial() {
     Serial.println("DONE");
   } else if (line == "GAL") {
     galleryOpen = !galleryOpen;
+    galleryRegion = -1;
     galleryDetail = 0;
     galleryDirty = true;
     if (!galleryOpen) galleryPmd.unload();
@@ -1106,7 +1120,7 @@ void handleTouch() {
     tXl = x;
     tYl = y;
     // pulsacion larga sin moverse sobre el bicho -> dialogo de soltar
-    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !kbOpen && !clockOpen && millis() - tStart > 3000 &&
+    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !kbOpen && !clockOpen && !battleOpen && millis() - tStart > 3000 &&
         abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && inPetZone(tX0, tY0) &&
         !pet.isEgg() && !confirmUntil && !pet.ceremony) {
       confirmUntil = millis() + 10000;
@@ -1127,10 +1141,11 @@ void handleTouch() {
 
 // deslizar vertical: abre/cierra la ficha del bicho
 void openClock();  // prototipo
+void openPlayerKeyboard();
 
 void onSwipeV(int dir) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
-  if (gameOpen || galleryOpen || kbOpen || sackOpen || pet.ceremony) return;
+  if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || pet.ceremony) return;
   if (clockOpen) { clockOpen = false; return; }
   if (cardOpen) {
     if (dir < 0) cardOpen = false;  // arriba cierra la ficha
@@ -1140,6 +1155,7 @@ void onSwipeV(int dir) {
     if (!confirmUntil && !feedMenuUntil) openClock();
   } else if (!pet.isEgg() && !confirmUntil && !feedMenuUntil) {
     cardOpen = true;                // deslizar arriba: ficha
+    movesPageSync(false);
     cardPage = 0;
   }
 }
@@ -1147,34 +1163,52 @@ void onSwipeV(int dir) {
 // deslizar: dir +1 = hacia la derecha
 void onSwipe(int dir) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
+  if (battleOpen) { battleSwipe(dir); return; }
+  if (clockOpen && !kbOpen) { profileSwipe(dir); return; }   // reloj: izquierda abre la pagina del jugador
   if (gameOpen || kbOpen || clockOpen) return;
   if (cardOpen) {  // dentro de la ficha: cambiar entre las 4 paginas
+    if (movesPageSwipe(dir, cardPage)) return;
     int p = (int)cardPage + (dir > 0 ? -1 : 1);  // izquierda avanza
-    cardPage = p < 0 ? 0 : (p > 3 ? 3 : p);
+    cardPage = p < 0 ? 0 : (p > 2 ? 2 : p);
     return;
   }
   if (!galleryOpen) {
-    if (!pet.ceremony && !confirmUntil) {
+  if (!pet.ceremony && !confirmUntil) {
+    if (dir > 0) {                       // deslizar a la derecha: combate
+      battleHubShow(pet, &pmd, millis());
+    } else {                             // a la izquierda: galeria, como siempre
       galleryOpen = true;
       galleryPage = 0;
+      galleryRegion = -1;
       galleryDetail = 0;
       galleryDirty = true;
     }
-    return;
   }
+  return;
+}
   if (galleryDetail) {  // en detalle: volver a la rejilla
     galleryDetail = 0;
     galleryPmd.unload();
     galleryDirty = true;
     return;
   }
-  int np = galleryPage - dir;  // deslizar a la izquierda avanza pagina
-  if (np < 0) {                // retroceder desde la primera = salir
-    galleryOpen = false;
-    galleryPmd.unload();
+  if (galleryRegion < 0) {     // eleccion de region: deslizar a la derecha = salir
+    if (dir > 0) {
+      galleryOpen = false;
+      galleryPmd.unload();
+    }
     return;
   }
-  if (np > 9) np = 9;
+  int rf, rl;
+  dexRegionRange(galleryRegion, rf, rl);
+  int pages = (rl - rf + 16) / 16;
+  int np = galleryPage - dir;  // deslizar a la izquierda avanza pagina
+  if (np < 0) {                // retroceder desde la primera = volver a la eleccion de region
+    galleryRegion = -1;
+    galleryDirty = true;
+    return;
+  }
+  if (np > pages - 1) np = pages - 1;
   if (np != galleryPage) {
     galleryPage = np;
     galleryDirty = true;
@@ -1183,6 +1217,8 @@ void onSwipe(int dir) {
 
 void onTap(int16_t x, int16_t y) {
   // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
+  if (battleOpen) { battleTap(x, y); return; }
+
   if (pet.awaitingStarter()) {  // primera partida: elegir inicial
     for (int i = 0; i < 3; i++) {
       int ry = STARTER_ROW_Y + i * (STARTER_ROW_H + STARTER_ROW_GAP);
@@ -1203,18 +1239,23 @@ void onTap(int16_t x, int16_t y) {
     return;
   }
   if (clockOpen) {
+    if (profileActive()) {
+      if (profileTap(x, y) == 1) openPlayerKeyboard();
+      return;
+    }
     clockTap(x, y);
     return;
   }
   if (pet.ceremony) return;  // durante la despedida no hay botones
   if (cardOpen) {
+    if (movesPageActive()) { if (movesPageTap(pet, x, y)) cardOpen = false; return; }
     if (cardPage == 0 && y < 84) openKeyboard();  // tocar el nombre = renombrar
     else if (cardPage == 1 && y >= 300 && y <= 340 && x >= 96 + UI_DX && x <= 370 + UI_DX) {
-      cardOpen = false;            // boton ENTRENAR FUERZA
-      startSack();
-    } else {
-      cardOpen = false;
-    }
+  cardOpen = false;            // boton ENTRENAR FUERZA
+  startSack();
+} else {
+  cardOpen = false;
+}
     return;
   }
   if (gameOpen) {
@@ -1568,10 +1609,12 @@ void printT(const char *s) {
 // Pantallas que solo cambian con un toque (o con un dato que cambia muy de vez en cuando):
 // mientras su "clave" no cambie no se repintan ni se vuelcan por QSPI.
 static bool staticScreen() {
+  movesPageSync(cardOpen);
+  profileSync(clockOpen);
   if (pet.awaitingStarter()) return true;
   if (galleryOpen || gameOpen || sackOpen) return false;  // la galeria gestiona su propio repintado
   if (kbOpen || clockOpen) return true;
-  return cardOpen && cardPage != 0;  // la pagina 0 tiene el retrato animado
+  return cardOpen && (cardPage != 0 || movesPageActive());
 }
 static uint32_t mixKey(uint32_t h, uint32_t v) { return (h ^ v) * 16777619u; }
 static uint32_t screenKey() {
@@ -1579,9 +1622,10 @@ static uint32_t screenKey() {
   h = mixKey(h, pet.awaitingStarter() ? 1 : kbOpen ? 2 : clockOpen ? 3 : 4 + cardPage);
   h = mixKey(h, sdEpoch);
   if (kbOpen) {
-    h = mixKey(h, nameLen);
+    h = mixKey(h, nameLen + (kbPlayer ? 100 : 0));
     for (int i = 0; i < nameLen; i++) h = mixKey(h, (uint8_t)nameBuf[i]);
   } else if (clockOpen) {
+    h = mixKey(h, profileActive() ? 1u + profileKey() : 0u);
     h = mixKey(h, clockH * 60 + clockM);
     h = mixKey(h, audioEnabled());
     h = mixKey(h, audioVolume());
@@ -1595,6 +1639,7 @@ static uint32_t screenKey() {
                         (uint32_t)pet.fullness, (uint32_t)pet.joy, (uint32_t)pet.energy, (uint32_t)pet.hygiene,
                         (uint32_t)pet.berryKnown, (uint32_t)pet.strHi, (uint32_t)gLang })
       h = mixKey(h, v);
+      h = mixKey(h, movesPageActive() ? 1u + movesPageKey() : 0u);
     for (const char *c = pet.nick; *c; c++) h = mixKey(h, (uint8_t)*c);
   }
   return h;
@@ -1628,6 +1673,9 @@ bool render() {
     renderGallery();
     return true;
   }
+  if (battleOpen) { 
+    battleRender(gfx, millis()); flushUI(); return true; 
+  }
   if (gameOpen) {
     renderGame();
     return true;
@@ -1641,7 +1689,8 @@ bool render() {
     return true;
   }
   if (clockOpen) {
-    renderClock();
+    if (profileActive()) { profileRender(gfx, pet); flushUI(); }
+    else renderClock();
     return true;
   }
   if (cardOpen) {
@@ -1695,6 +1744,7 @@ bool render() {
     drawHeader(name, gNight ? UI_INK_NIGHT : d.accent, statusMsg());
     drawStreakBadge();
     drawPet();
+    drawAchToast();
     drawBath();
     drawPoops();
     // panel inferior: base limpia para barras y botones sobre el paisaje
@@ -2198,6 +2248,9 @@ static void drawLevelBars(int x, int lit) {
 void renderClock() {
   gfx->fillScreen(RGB565_BLACK);
   fillBackdrop(UI_BG_DAY);
+  gfx->fillCircle(CX - 13, 22, 5, UI_INK);                       // pagina 1 de 2; la 2 (jugador) esta a la izquierda
+  gfx->fillCircle(CX + 13, 22, 4, UI_INK);
+  gfx->fillCircle(CX + 13, 22, 3, UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   setSize(3);
   setCur(centerX(T(S_SET_TIME), 3), 44);
@@ -2275,7 +2328,7 @@ void renderClock() {
 
   // version del firmware (discreta, abajo del todo)
   char ver[20];
-  snprintf(ver, sizeof(ver), "TamaPoke v%s", FW_VERSION);
+  snprintf(ver, sizeof(ver), "TamaPoke Plus v%s", FW_VERSION);
   setSize(1);
   setCur(centerX(ver, 1), 436);
   printT(ver);
@@ -2283,6 +2336,7 @@ void renderClock() {
 }
 
 void clockTap(int16_t x, int16_t y) {
+  if (y < 36) { profileOpen(); return; }   // los puntos de arriba: pagina del jugador
   if (y >= 190 && y <= 248) {  // fila de botones +/-
     if (x >= 104 + UI_DX && x < 162 + UI_DX) clockH = (clockH + 23) % 24;
     else if (x >= 170 + UI_DX && x < 228 + UI_DX) clockH = (clockH + 1) % 24;
@@ -2320,6 +2374,19 @@ void clockTap(int16_t x, int16_t y) {
     }
   }
   if (y >= 340 && y <= 388 && x >= 133 + UI_DX && x <= 333 + UI_DX) { applyClock(); return; }
+}
+
+// aviso de logro (medalla nueva) abajo en la pantalla principal
+void drawAchToast() {
+  if (!achToastUntil || (int32_t)(millis() - achToastUntil) >= 0) return;
+  char b[40];
+  snprintf(b, sizeof(b), "MEDAL: %s", achToast);
+  int w = (int)strlen(b) * 12 + 28;
+  gfx->fillRoundRect(CX - w / 2, 76, w, 36, 12, UI_INK);
+  gfx->setTextColor(UI_BG_DAY);
+  setSize(2);
+  setCur(centerX(b, 2), 86);
+  printT(b);
 }
 
 // llama + numero de racha arriba a la izquierda
@@ -2447,42 +2514,12 @@ void renderCardStats() {
   drawCardStat(202, T(S_STAT_SPE), pet.speStat(), 260, UI_BAR_WARN);
   drawCardStat(244, T(S_STAT_WGT), pet.weight, 100, 0xB3C8);
 
-  // boton: saco de entrenamiento de fuerza
-  gfx->fillRoundRect(96 + UI_DX, 300, 274, 40, 12, UI_BAR_BAD);
-  gfx->setTextColor(UI_BG_DAY);
-  setSize(2);
-  setCur(centerX(T(S_TRAIN_STR), 2), 311);
-  printT(T(S_TRAIN_STR));
-}
-
-// pagina 2: medallas con etiqueta descriptiva
-void renderCardMedals() {
-  int got = 0;
-  for (int i = 0; i < MED_COUNT; i++)
-    if (pet.hasMedal(1 << i)) got++;
-  char head[24];
-  snprintf(head, sizeof(head), T(S_MEDALS_FMT), got, MED_COUNT);
-  gfx->setTextColor(UI_INK);
-  setSize(3);
-  setCur(centerX(head, 3), 48);
-  printT(head);
-
-  for (int i = 0; i < MED_COUNT; i++) {
-    int x = 28 + UI_DX + (i % 2) * 206, y = 104 + (i / 2) * 54;
-    bool g = pet.hasMedal(1 << i);
-    gfx->fillRoundRect(x, y, 196, 44, 10, g ? UI_BAR_OK : UI_TRACK);
-    if (g) {  // marca de conseguida
-      gfx->fillCircle(x + 22, y + 22, 11, UI_BG_DAY);
-      gfx->setTextColor(UI_BAR_OK);
-      setSize(2);
-      setCur(x + 16, y + 13);
-      printT("v");
-    }
-    gfx->setTextColor(g ? UI_BG_DAY : 0x8410);
-    setSize(2);
-    setCur(x + 44, y + 14);
-    printT(medalDesc(i));
-  }
+    // boton: saco de entrenamiento de fuerza
+gfx->fillRoundRect(96 + UI_DX, 300, 274, 40, 12, UI_BAR_BAD);
+gfx->setTextColor(UI_BG_DAY);
+setSize(2);
+setCur(centerX(T(S_TRAIN_STR), 2), 311);
+printT(T(S_TRAIN_STR));
 }
 
 // pagina 3: progreso (nivel, evolucion, descuidos) — saca a la luz mecanicas
@@ -2548,14 +2585,14 @@ void renderCardProgress() {
 void renderCard() {
   gfx->fillScreen(RGB565_BLACK);
   fillBackdrop(UI_BG_DAY);
+  if (movesPageActive()) { movesPageRender(gfx, pet); flushUI(); return; }
   if (cardPage == 0) renderCardProfile();
   else if (cardPage == 1) renderCardStats();
-  else if (cardPage == 2) renderCardMedals();
   else renderCardProgress();
 
-  // indicador de 4 paginas + ayuda
+  // indicador de 4 paginas (la primera, a la izquierda del perfil, es la de movimientos) + ayuda
   for (int i = 0; i < 4; i++) {
-    if (i == cardPage) gfx->fillCircle(194 + UI_DX + i * 26, 374, 5, UI_INK);
+    if (i == cardPage + 1) gfx->fillCircle(194 + UI_DX + i * 26, 374, 5, UI_INK);
     else gfx->drawCircle(194 + UI_DX + i * 26, 374, 4, UI_INK);
   }
   gfx->setTextColor(UI_TRACK);
@@ -2576,7 +2613,16 @@ static const char KB_KEYS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ.-";  // 28 + DEL + OK 
 
 void openKeyboard() {
   kbOpen = true;
+  kbPlayer = false;
   strncpy(nameBuf, pet.nick, sizeof(nameBuf) - 1);
+  nameBuf[sizeof(nameBuf) - 1] = 0;
+  nameLen = strlen(nameBuf);
+}
+
+void openPlayerKeyboard() {
+  kbOpen = true;
+  kbPlayer = true;
+  strncpy(nameBuf, profileName(), sizeof(nameBuf) - 1);
   nameBuf[sizeof(nameBuf) - 1] = 0;
   nameLen = strlen(nameBuf);
 }
@@ -2586,8 +2632,8 @@ void renderKeyboard() {
   fillBackdrop(UI_BG_DAY);
   gfx->setTextColor(UI_INK);
   setSize(2);
-  setCur(centerX(T(S_NAME), 2), 56);
-  printT(T(S_NAME));
+  setCur(centerX(kbPlayer ? "PLAYER" : T(S_NAME), 2), 56);
+  printT(kbPlayer ? "PLAYER" : T(S_NAME));
   // buffer actual
   gfx->fillRoundRect(83 + UI_DX, 84, 300, 40, 8, UI_WHITE);
   gfx->drawRoundRect(83 + UI_DX, 84, 300, 40, 8, UI_INK);
@@ -2626,8 +2672,9 @@ void keyboardTap(int16_t x, int16_t y) {
   if (i == 28) {  // borrar
     if (nameLen) nameBuf[--nameLen] = 0;
   } else if (i == 29) {  // OK
-    pet.rename(nameBuf);
+    if (kbPlayer) profileRename(nameBuf); else pet.rename(nameBuf);
     kbOpen = false;
+    kbPlayer = false;
   } else if (nameLen < sizeof(nameBuf) - 1) {
     nameBuf[nameLen++] = KB_KEYS[i];
     nameBuf[nameLen] = 0;
@@ -2657,16 +2704,83 @@ void drawThumb(const uint8_t *b, int x, int y, int s, bool sil) {
   }
 }
 
+// ---------- Pokedex por regiones ----------
+// nombre y color de cualquier especie: la tabla del juego cubre las 151 originales, el resto sale del battle (species_db)
+static void galName(int16_t dex, char *out, size_t n, uint16_t &accent) {
+  if (dex >= 1 && dex <= DEX_COUNT) {
+    snprintf(out, n, "%s", dexName(dex));
+    accent = DEX_TBL[dex].accent;
+    return;
+  }
+  if (!dexInfo(dex, out, (int)n, accent)) {
+    snprintf(out, n, "???");
+    accent = UI_INK;
+  }
+}
+static bool galReg(int16_t dex) { return dexIsRegistered(pet, dex); }
+static bool galShiny(int16_t dex) { return dexIsShinyRegistered(pet, dex); }
+
+#define GAL_ROW_X (73 + UI_DX)
+#define GAL_ROW_Y(i) (92 + (i) * 52)
+#define GAL_ROW_W 320
+#define GAL_ROW_H 46
+
+void renderGalleryRegions() {
+  gfx->fillScreen(RGB565_BLACK);
+  fillBackdrop(UI_BG_DAY);
+  gfx->setTextColor(UI_INK);
+  setSize(3);
+  setCur(centerX("POKEDEX", 3), 30);
+  printT("POKEDEX");
+  int total = 0, all = 0;
+  for (int r = 0; r < 5; r++) {
+    int f, l;
+    dexRegionRange(r, f, l);
+    total += dexRegisteredIn(pet, r);
+    all += l - f + 1;
+  }
+  char tot[24];
+  snprintf(tot, sizeof(tot), "%d/%d", total, all);
+  gfx->setTextColor(UI_TRACK);
+  setSize(2);
+  setCur(centerX(tot, 2), 62);
+  printT(tot);
+  for (int r = 0; r < 5; r++) {
+    int f, l;
+    dexRegionRange(r, f, l);
+    int have = dexRegisteredIn(pet, r), cnt = l - f + 1;
+    int x = GAL_ROW_X, y = GAL_ROW_Y(r);
+    gfx->fillRoundRect(x, y, GAL_ROW_W, GAL_ROW_H, 10, UI_TRACK);
+    gfx->setTextColor(UI_INK);
+    setSize(2);
+    setCur(x + 16, y + 6);
+    printT(dexRegionName(r));
+    char c[16];
+    snprintf(c, sizeof(c), "%d/%d", have, cnt);
+    setCur(x + GAL_ROW_W - 16 - textW(c, 2), y + 6);
+    printT(c);
+    int bw = GAL_ROW_W - 32, fw = bw * have / cnt;
+    gfx->fillRoundRect(x + 16, y + 29, bw, 9, 3, UI_BG_DAY);
+    if (fw > 2) gfx->fillRoundRect(x + 16, y + 29, fw, 9, 3, UI_BAR_OK);
+  }
+  gfx->setTextColor(UI_TRACK);
+  setSize(2);
+  setCur(centerX(T(S_BACK), 2), 398);
+  printT(T(S_BACK));
+  flushUI();
+}
+
 void renderGallery() {
   if (galleryDetail) {  // vista detalle: se redibuja siempre (animada)
     gfx->fillScreen(RGB565_BLACK);
     fillBackdrop(UI_BG_DAY);
-    const DexEntry &d = DEX_TBL[galleryDetail];
-    bool reg = pet.isRegistered(galleryDetail);
-    char head[32];
-    snprintf(head, sizeof(head), "N.%03d %s%s", galleryDetail,
-             pet.isShinyRegistered(galleryDetail) ? "*" : "", reg ? dexName(galleryDetail) : "???");
-    gfx->setTextColor(reg ? d.accent : UI_INK);
+    bool reg = galReg(galleryDetail);
+    char nm[24];
+    uint16_t accent;
+    galName(galleryDetail, nm, sizeof(nm), accent);
+    char head[40];
+    snprintf(head, sizeof(head), "N.%03d %s%s", galleryDetail, galShiny(galleryDetail) ? "*" : "", reg ? nm : "???");
+    gfx->setTextColor(reg ? accent : UI_INK);
     // auto-encoge nombres largos (no caben a t3), midiendo en vez de contar
     // bytes; 13 caracteres a tamano 3 son los 234 px de antes.
     setSize(3);
@@ -2692,43 +2806,66 @@ void renderGallery() {
   if (!galleryDirty) return;  // la rejilla es estatica
   galleryDirty = false;
 
+  if (galleryRegion < 0) {
+    renderGalleryRegions();
+    return;
+  }
+
+  int first, last;
+  dexRegionRange(galleryRegion, first, last);
+  int pages = (last - first + 16) / 16;
+  if (galleryPage > pages - 1) galleryPage = pages - 1;
+
   gfx->fillScreen(RGB565_BLACK);
   fillBackdrop(UI_BG_DAY);
-  char head[24];
-  snprintf(head, sizeof(head), T(S_POKEDEX_FMT), pet.registeredCount());
   gfx->setTextColor(UI_INK);
   setSize(3);
-  setCur(centerX(head, 3), 36);
+  setCur(centerX(dexRegionName(galleryRegion), 3), 20);
+  printT(dexRegionName(galleryRegion));
+  char head[24];
+  snprintf(head, sizeof(head), "%d/%d", dexRegisteredIn(pet, galleryRegion), last - first + 1);
+  gfx->setTextColor(UI_TRACK);
+  setSize(2);
+  setCur(centerX(head, 2), 50);
   printT(head);
 
+  bool pending = false;
   for (int r = 0; r < 4; r++) {
     for (int c = 0; c < 4; c++) {
-      int16_t dex = galleryPage * 16 + r * 4 + c + 1;
-      if (dex > 151) break;
+      int16_t dex = first + galleryPage * 16 + r * 4 + c;
+      if (dex > last) break;
       int x = GAL_X + c * GAL_CELL, y = GAL_Y + r * GAL_CELL;
+      bool reg = galReg(dex);
       const uint8_t *t = thumbs.get(dex);
+      int st = 2;
       if (t) {
-        drawThumb(t, x, y, 2, !pet.isRegistered(dex));
-        if (pet.isShinyRegistered(dex)) {
-          gfx->setTextColor(UI_BAR_WARN);
-          setSize(2);
-          setCur(x + 62, y + 4);
-          printT("*");
-        }
-      } else {
+        drawThumb(t, x, y, 2, !reg);
+        st = 1;
+      } else if (dex > DEX_COUNT) {
+        st = dexThumb(gfx, dex, !reg, x + GAL_CELL / 2, y + GAL_CELL / 2, 64);  // sprite de la SD, una por fotograma
+        if (st == 0) pending = true;
+      }
+      if (st == 1 && galShiny(dex)) {
+        gfx->setTextColor(UI_BAR_WARN);
+        setSize(2);
+        setCur(x + 62, y + 4);
+        printT("*");
+      } else if (st == 2) {
         char num[6];
         snprintf(num, sizeof(num), "%d", dex);
         gfx->setTextColor(UI_TRACK);
         setSize(2);
-        setCur(x + 24, y + 32);
+        setCur(x + 40 - textW(num, 2) / 2, y + 32);
         printT(num);
       }
     }
   }
+  if (pending) galleryDirty = true;  // faltan sprites por cargar: repinta el siguiente fotograma
   // puntos de pagina
-  for (int i = 0; i < 10; i++) {
-    if (i == galleryPage) gfx->fillCircle(170 + UI_DX + i * 14, 436, 4, UI_INK);
-    else gfx->drawCircle(170 + UI_DX + i * 14, 436, 3, UI_INK);
+  for (int i = 0; i < pages; i++) {
+    int dx = 233 + UI_DX - (pages - 1) * 7 + i * 14;
+    if (i == galleryPage) gfx->fillCircle(dx, 436, 4, UI_INK);
+    else gfx->drawCircle(dx, 436, 3, UI_INK);
   }
   flushUI();
 }
@@ -2740,19 +2877,36 @@ void galleryTap(int16_t x, int16_t y) {
     galleryDirty = true;
     return;
   }
-  if (y < 72) {  // tocar la cabecera = salir
-    galleryOpen = false;
-    galleryPmd.unload();
+  if (galleryRegion < 0) {  // eleccion de region
+    for (int r = 0; r < 5; r++) {
+      if (x >= GAL_ROW_X && x < GAL_ROW_X + GAL_ROW_W && y >= GAL_ROW_Y(r) && y < GAL_ROW_Y(r) + GAL_ROW_H) {
+        galleryRegion = r;
+        galleryPage = 0;
+        galleryDirty = true;
+        return;
+      }
+    }
+    if (y < 72 || y > 380) {  // cabecera o pie = salir
+      galleryOpen = false;
+      galleryPmd.unload();
+    }
+    return;
+  }
+  if (y < 72) {  // tocar la cabecera = volver a las regiones
+    galleryRegion = -1;
+    galleryDirty = true;
     return;
   }
   // mismo motivo que en el teclado: filtrar antes de dividir
   if (x < GAL_X || y < GAL_Y) return;
   int c = (x - GAL_X) / GAL_CELL, r = (y - GAL_Y) / GAL_CELL;
   if (c > 3 || r > 3) return;
-  int16_t dex = galleryPage * 16 + r * 4 + c + 1;
-  if (dex > 151) return;
+  int first, last;
+  dexRegionRange(galleryRegion, first, last);
+  int16_t dex = first + galleryPage * 16 + r * 4 + c;
+  if (dex > last) return;
   galleryDetail = dex;
-  galleryPmd.load(dex, pet.isShinyRegistered(dex));
+  galleryPmd.load(dex, galShiny(dex));
 }
 
 void drawBattery() {

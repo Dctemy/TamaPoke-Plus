@@ -1,231 +1,246 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TamaPoke · Installer</title>
+<title>TamaPoke Battle - web loader</title>
 <style>
-  :root { --bg:#f2efe1; --ink:#2a2a36; --accent:#4f93c4; --ok:#58b868; --bad:#e8503a; --track:#d8d2bd; }
-  * { box-sizing: border-box; }
-  body { margin:0; font-family: system-ui, -apple-system, sans-serif; background:var(--bg);
-         color:var(--ink); line-height:1.6; }
-  .wrap { max-width: 680px; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
-  h1 { font-size: 2rem; margin: 0 0 .25rem; }
-  h2 { font-size: 1.25rem; margin: 2.5rem 0 .5rem; }
-  .sub { color:#6b6b76; margin: 0 0 1.5rem; }
-  .step { background:#fff; border:1px solid var(--track); border-radius:14px; padding:1.25rem 1.5rem; margin: 1rem 0; }
-  .num { display:inline-flex; width:26px; height:26px; border-radius:50%; background:var(--accent); color:#fff;
-         align-items:center; justify-content:center; font-weight:600; margin-right:.5rem; font-size:.9rem; }
-  button { font: inherit; font-weight:500; padding:.6rem 1.2rem; border-radius:10px; border:1px solid var(--ink);
-           background:#fff; cursor:pointer; }
-  button:hover { background:var(--bg); }
-  button:disabled { opacity:.5; cursor:default; }
-  esp-web-install-button { display:inline-block; }
-  esp-web-install-button[install-unsupported] { display:none; }
-  .unsupported { display:none; color:var(--bad); font-weight:500; }
-  .row { display:flex; gap:.75rem; align-items:center; flex-wrap:wrap; }
-  #log { font-family: ui-monospace, monospace; font-size:.85rem; background:#1b1b25; color:#d8dcf0;
-         border-radius:10px; padding:.75rem 1rem; margin-top:1rem; max-height:220px; overflow:auto; white-space:pre-wrap; display:none; }
-  .bar { height:10px; background:var(--track); border-radius:5px; overflow:hidden; margin-top:.75rem; display:none; }
-  .bar > div { height:100%; width:0; background:var(--ok); transition: width .15s; }
-  code { background:#0001; padding:.1em .4em; border-radius:5px; }
+  :root { --bg:#f7f0e1; --card:#fffaf0; --ink:#2b2b3a; --mute:#7b7566; --line:#e3d9c3; --accent:#3c78c8; --ok:#3a9c5a; --bad:#c8453a; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1d1c24; --card:#27262f; --ink:#f0eadb; --mute:#a39d8c; --line:#3a3944; --accent:#6aa3ea; --ok:#5cc47d; --bad:#e8695e; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:28px 16px 64px; }
+  h1 { font-size:28px; margin:0 0 4px; } h2 { font-size:19px; margin:0 0 6px; }
+  p { margin:6px 0; } .mute { color:var(--mute); font-size:14px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 20px; margin:18px 0; }
+  .step { display:inline-grid; place-items:center; width:26px; height:26px; border-radius:50%; background:var(--accent); color:#fff; font-weight:700; font-size:14px; margin-right:8px; }
+  button, esp-web-install-button button { font:inherit; font-weight:600; border:0; border-radius:10px; padding:10px 18px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--accent); border:1.5px solid var(--accent); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px; }
+  .packs { display:grid; gap:8px; margin-top:10px; }
+  label.pack { display:grid; grid-template-columns:auto 1fr auto; gap:10px; align-items:center; padding:10px 12px; border:1px solid var(--line); border-radius:10px; cursor:pointer; }
+  label.pack b { display:block; } label.pack span.sz { color:var(--mute); font-size:14px; white-space:nowrap; }
+  label.pack.off { opacity:.5; cursor:not-allowed; }
+  .bar { height:8px; background:var(--line); border-radius:4px; overflow:hidden; margin-top:6px; grid-column:2 / 4; display:none; }
+  .bar i { display:block; height:100%; width:0; background:var(--ok); transition:width .15s; }
+  #log { font:13px/1.45 ui-monospace,Consolas,monospace; background:#0003; border-radius:8px; padding:10px; height:170px; overflow:auto; white-space:pre-wrap; margin-top:12px; }
+  .warn { background:#c8453a22; border:1px solid var(--bad); border-radius:10px; padding:10px 14px; margin:14px 0; display:none; }
   a { color:var(--accent); }
-  .note { font-size:.9rem; color:#6b6b76; }
 </style>
 </head>
 <body>
-<div class="wrap">
-  <h1>🐢 TamaPoke</h1>
-  <p class="sub">A 151-Pokémon tamagotchi for the Waveshare ESP32-S3-Touch-AMOLED-1.75.
-     Install it from your browser — no Arduino, no drivers.</p>
+<main>
+  <h1>TamaPoke Battle</h1>
+  <p class="mute">Flash the firmware and load the sprite packs and music onto your ESP32-S3 AMOLED board straight from the browser. No tools to install.</p>
+  <div class="warn" id="nosupport"><b>This browser can't talk to USB serial.</b> Use Chrome or Edge on a computer (not a phone), over https.</div>
 
-  <p class="unsupported" id="unsupported">
-    ⚠️ Your browser doesn't support Web Serial. Use <b>Chrome</b> or <b>Edge</b> on a computer.
-  </p>
-
-  <h2><span class="num">1</span>Flash the firmware</h2>
-  <div class="step">
-    <p>Plug the board in via USB and press install. Pick the port and wait.</p>
-    <esp-web-install-button manifest="manifest.json">
-      <button slot="activate">⚡ Install TamaPoke</button>
-      <span slot="unsupported">Browser not supported (use Chrome/Edge).</span>
-      <span slot="not-allowed">Needs HTTPS.</span>
-    </esp-web-install-button>
-    <p class="note">🔄 <b>Updating to a new version? Install <u>without</u> erasing</b> to keep
-       your Pokémon — the save lives in flash and the sprites on the microSD, so a normal
-       install keeps both. Only a full <b>Erase</b> wipes your saved pet (the SD sprites
-       survive even that). First time on a fresh board? You can erase, no problem.</p>
-  </div>
-
-  <h2><span class="num">2</span>Load the sprites onto the microSD</h2>
-  <div class="step">
-    <p>Put a microSD into the board (it formats itself). Press <b>Connect board</b>
-       and then <b>Load sprites</b>: they download and copy over USB automatically
-       (~40 MB, a few minutes). Don't remove the card.</p>
-    <p class="note">Close the step-1 install tab first (only one program can use
-       the port at a time).</p>
+  <section class="card">
+    <h2><span class="step">1</span>Install the firmware</h2>
+    <p class="mute">Connect the board with a USB-C data cable, press the button and pick the serial port. "Erase" wipes the saved pet and collection; leave it unticked to keep them. Your SD card / stored sprites are not touched.</p>
     <div class="row">
-      <button id="connect">🔌 Connect board</button>
-      <button id="auto" disabled>⬇️ Load sprites</button>
+      <esp-web-install-button manifest="manifest.json">
+        <button slot="activate">Install firmware</button>
+        <span slot="unsupported" class="mute">Your browser does not support Web Serial.</span>
+        <span slot="not-allowed" class="mute">Open this page over https.</span>
+      </esp-web-install-button>
+      <span class="mute" id="fwver"></span>
     </div>
-    <p class="note">Have your own <code>.bin</code> files? <label style="cursor:pointer;text-decoration:underline">pick them manually<input id="files" type="file" accept=".bin" multiple disabled hidden></label></p>
-    <p class="note">🎨 Want to make your own sprites? See <a href="https://github.com/socquique/TamaPoke#generate-and-load-the-sprites-yourself" target="_blank">how to generate &amp; load them</a> in the repo.</p>
-    <div class="bar" id="bar"><div></div></div>
-    <pre id="log"></pre>
-  </div>
+  </section>
 
-  <h2>How to play</h2>
-  <p>Care for your egg until it hatches, feed it, play, train it and complete them
-     all. Tap the creature to pet it; swipe to open the Pokédex (sideways), the
-     stat card (up) or set the clock (down); the physical PWR button turns the
-     screen off (short press) or everything off (long press).
-     More in the <a href="https://github.com/socquique/TamaPoke" target="_blank">repository</a>.</p>
+  <section class="card">
+    <h2><span class="step">2</span>Choose the region packs and music</h2>
+    <p class="mute">Sprites for the Pok&eacute;mon of each region (normal + shiny) and the battle music. Pick only what you want; you can come back and add more later. Files already on the board with the same size are skipped.</p>
+    <div class="packs" id="packs"><p class="mute">Loading list&hellip;</p></div>
+    <div class="row"><button class="secondary" id="all" type="button">Select all</button><button class="secondary" id="none" type="button">Select none</button><span class="mute" id="total"></span></div>
+  </section>
 
-  <p class="note">Sprites from <a href="https://github.com/PMDCollab/SpriteCollab" target="_blank">PMD SpriteCollab</a> (CC BY-NC).
-     Pokémon is a ™ of Nintendo / Game Freak. Non-commercial project.</p>
-</div>
+  <section class="card">
+    <h2><span class="step">3</span>Send them to the board</h2>
+    <p class="mute">Close any other tab or program that is using the board's serial port (including step 1) before connecting. Keep the board awake and the cable plugged in until it says Done.</p>
+    <div class="row">
+      <button id="connect" type="button">Connect board</button>
+      <button id="send" type="button" disabled>Load selected packs</button>
+      <button id="cancel" class="secondary" type="button" disabled>Cancel</button>
+    </div>
+    <div id="log" aria-live="polite"></div>
+  </section>
 
-<!-- version exacta (no el rango flotante @10) con Subresource Integrity, para
-     que un fichero del CDN alterado o cambiado sin avisar no se ejecute en
-     silencio. Ojo: el SRI solo cubre este fichero de entrada; los import()
-     dinamicos que el hace de sus propios chunks no quedan cubiertos, y cerrar
-     eso del todo obligaria a hospedar el arbol entero de esp-web-tools.
-     Al subir de version hay que recalcular el hash:
-       curl -s https://unpkg.com/esp-web-tools@X.Y.Z/dist/web/install-button.js \
-         | openssl dgst -sha384 -binary | openssl base64 -A -->
-<script type="module" crossorigin="anonymous"
-        integrity="sha384-9XfyvAabgkISlB/Xb3OpshGKpZx0TOt5Mmu78SeiNU3so/p4o2s9m66vy6Utdnom"
-        src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js"></script>
+  <p class="mute">Sprites: PMD SpriteCollab (CC BY-NC). Non-commercial fan project. Based on TamaPoke by socquique.</p>
+</main>
+
+<script type="module" src="https://unpkg.com/esp-web-tools@10.1.0/dist/web/install-button.js?module"></script>
 <script>
-const log = (m) => { const el = document.getElementById('log'); el.style.display='block';
-  el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; };
-const supported = 'serial' in navigator;
-if (!supported) { document.getElementById('unsupported').style.display='block';
-  document.getElementById('connect').disabled = true; }
+"use strict";
+const $ = (id) => document.getElementById(id);
+const logEl = $("log");
+function log(s) { logEl.textContent += s + "\n"; logEl.scrollTop = logEl.scrollHeight; }
+if (!("serial" in navigator)) $("nosupport").style.display = "block";
 
-let port, reader, writer, lineBuf = '';
+const CHUNK = 2048;                          // the firmware acks every block of this size with "#"
+let index = null, board = null, cancelled = false, busy = false;
 
-async function readLine(timeoutMs = 6000) {
-  const deadline = Date.now() + timeoutMs;
-  while (true) {
-    const nl = lineBuf.indexOf('\n');
-    if (nl >= 0) { const l = lineBuf.slice(0, nl).trim(); lineBuf = lineBuf.slice(nl + 1); return l; }
-    if (Date.now() > deadline) return null;
-    const { value, done } = await reader.read();
-    if (done) return null;
-    lineBuf += new TextDecoder().decode(value);
-  }
+// ---- the list of packs (written by tools/build_web.py) ----
+function mb(n) { return (n / 1048576).toFixed(n > 10485760 ? 0 : 1) + " MB"; }
+function updateTotal() {
+  let sum = 0;
+  document.querySelectorAll("#packs input:checked").forEach((c) => { sum += +c.dataset.bytes; });
+  $("total").textContent = sum ? "Selected: " + mb(sum) : "";
+  $("send").disabled = !board || busy || !sum;
 }
-
-async function waitFor(token, timeoutMs = 6000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    const l = await readLine(deadline - Date.now());
-    if (l === null) return false;
-    if (l === token) return true;
-    if (l === 'ERR') return false;
-  }
-  return false;
-}
-
-const enc = new TextEncoder();
-
-// sends one file to the board with the PUT protocol (name includes the mons/ prefix)
-async function sendOne(name, data) {
-  await writer.write(enc.encode(`PUT ${name} ${data.length}\n`));
-  if (!await waitFor('OK')) return false;
-  for (let i = 0; i < data.length; i += 2048) {
-    await writer.write(data.slice(i, i + 2048));
-    if (!await waitFor('#')) return false;
-  }
-  return await waitFor('DONE', 30000);
-}
-
-// splits the sprites.pak bundle (TPAK) into its individual files
-function parsePak(buf) {
-  const dv = new DataView(buf), td = new TextDecoder();
-  if (td.decode(new Uint8Array(buf, 0, 4)) !== 'TPAK') throw new Error('invalid bundle');
-  const count = dv.getUint16(4, true);
-  let off = 6; const items = [];
-  for (let i = 0; i < count; i++) {
-    const nl = dv.getUint8(off); off += 1;
-    const name = td.decode(new Uint8Array(buf, off, nl)); off += nl;
-    const size = dv.getUint32(off, true); off += 4;
-    items.push({ name, size });
-  }
-  let pos = off;
-  for (const it of items) { it.data = new Uint8Array(buf, pos, it.size); pos += it.size; }
-  return items;
-}
-
-// reanudacion: recuerda que ficheros se confirmaron (nombre+tamano, para que un
-// bundle regenerado con distinto contenido bajo el mismo nombre no se salte sin
-// avisar), asi una recarga tras un corte no repite los ~40 MB / ~10 min enteros
-const RESUME_KEY = 'tamapoke_sent_files';
-const loadResumeSet = () => { try { return new Set(JSON.parse(localStorage.getItem(RESUME_KEY) || '[]')); } catch { return new Set(); } };
-const saveResumeSet = (s) => { try { localStorage.setItem(RESUME_KEY, JSON.stringify([...s])); } catch {} };
-const clearResumeSet = () => { try { localStorage.removeItem(RESUME_KEY); } catch {} };
-
-async function sendAll(items) {
-  const bar = document.getElementById('bar'); bar.style.display = 'block';
-  const fill = bar.firstElementChild;
-  const sent = loadResumeSet();
-  let done = 0, fail = 0, skipped = 0;
+async function loadIndex() {
+  try {
+    const r = await fetch("packs/index.json", { cache: "no-cache" });
+    index = await r.json();
+  } catch (e) { $("packs").innerHTML = '<p class="mute">No packs published yet (packs/index.json is missing).</p>'; return; }
+  $("fwver").textContent = index.version ? "Version " + index.version : "";
+  const box = $("packs"); box.innerHTML = "";
+  const items = index.regions.map((r) => ({ id: "r" + r.id, title: r.name + " (Gen " + (r.id + 1) + ")",
+    sub: "#" + r.first + " - #" + r.last + ", " + r.files + " sprites", file: r.file, bytes: r.bytes }));
+  if (index.music) items.push({ id: "music", title: "Battle music", sub: "battle theme + victory jingle", file: index.music.file, bytes: index.music.bytes });
   for (const it of items) {
-    const key = `${it.name}:${it.data.length}`;
-    if (sent.has(key)) {
-      skipped++;
-    } else if (await sendOne(it.name, it.data)) {
-      sent.add(key);
-      saveResumeSet(sent);
-    } else {
-      log('   failed ' + it.name);
-      fail++;
-    }
-    done++;
-    fill.style.width = (done / items.length * 100) + '%';
+    const l = document.createElement("label"); l.className = "pack" + (it.bytes ? "" : " off");
+    l.innerHTML = '<input type="checkbox" data-id="' + it.id + '" data-file="' + it.file + '" data-bytes="' + it.bytes + '"' + (it.bytes ? "" : " disabled") + '>' +
+      "<div><b>" + it.title + '</b><span class="mute">' + it.sub + '</span></div><span class="sz">' + (it.bytes ? mb(it.bytes) : "not built") + '</span><div class="bar"><i></i></div>';
+    box.appendChild(l);
   }
-  if (skipped) log(`Resumed: skipped ${skipped} already-sent file(s) from an earlier attempt.`);
-  if (fail === 0) clearResumeSet();  // todo confirmado: la proxima vez no se salta nada
-  log(`Done (${done - fail}/${items.length}). Restart the board (PWR button).`);
+  box.addEventListener("change", updateTotal);
+  updateTotal();
+}
+$("all").onclick = () => { document.querySelectorAll("#packs input:not(:disabled)").forEach((c) => (c.checked = true)); updateTotal(); };
+$("none").onclick = () => { document.querySelectorAll("#packs input").forEach((c) => (c.checked = false)); updateTotal(); };
+
+// ---- serial link ----
+class Board {
+  constructor(port) { this.port = port; this.lines = []; this.waiter = null; this.buf = ""; }
+  async open() {
+    await this.port.open({ baudRate: 115200 });
+    this.writer = this.port.writable.getWriter();
+    this.pump();
+  }
+  async pump() {
+    const dec = new TextDecoder();
+    try {
+      this.reader = this.port.readable.getReader();
+      for (;;) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        this.buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = this.buf.indexOf("\n")) >= 0) {
+          const s = this.buf.slice(0, i).trim(); this.buf = this.buf.slice(i + 1);
+          if (s) { this.lines.push(s); if (this.waiter) { const w = this.waiter; this.waiter = null; w(); } }
+        }
+      }
+    } catch (e) { /* unplugged */ }
+    this.closed = true; if (this.waiter) this.waiter();
+  }
+  async next(ms) {                           // next line from the board, or throw after ms
+    const t0 = performance.now();
+    while (!this.lines.length) {
+      if (this.closed) throw new Error("the board disconnected");
+      const left = ms - (performance.now() - t0);
+      if (left <= 0) throw new Error("the board did not answer");
+      await new Promise((res) => { this.waiter = res; setTimeout(res, left); });
+    }
+    return this.lines.shift();
+  }
+  async expect(set, ms) {                    // skip unrelated debug lines until one of set arrives
+    for (;;) { const l = await this.next(ms); const k = set.find((x) => l === x || l.startsWith(x + " ")); if (k) return l; }
+  }
+  async send(text) { await this.writer.write(new TextEncoder().encode(text)); }
+  async sendBytes(b) { await this.writer.write(b); }
+  async close() { try { this.reader && (await this.reader.cancel()); } catch (e) {} try { this.writer && this.writer.releaseLock(); } catch (e) {} try { await this.port.close(); } catch (e) {} }
 }
 
-document.getElementById('connect').onclick = async () => {
+async function listMons() {                  // what is already in /mons: name -> size
+  const have = new Map();
+  board.lines.length = 0;
+  await board.send("LS\n");
+  for (;;) {
+    const l = await board.next(8000);
+    if (l === "DONE") break;
+    const m = l.match(/^(\S+) (\d+)$/); if (m) have.set(m[1], +m[2]);
+  }
+  return have;
+}
+async function putFile(path, data) {
+  board.lines.length = 0;
+  await board.send("PUT " + path + " " + data.length + "\n");
+  const r = await board.expect(["OK", "ERR"], 8000);
+  if (r === "ERR") throw new Error("the board refused " + path + " (is the SD card / storage ready?)");
+  for (let off = 0; off < data.length; off += CHUNK) {
+    if (cancelled) throw new Error("cancelled");
+    await board.sendBytes(data.subarray(off, Math.min(off + CHUNK, data.length)));
+    await board.expect(["#", "ERR"], 8000).then((a) => { if (a === "ERR") throw new Error("write error on " + path); });
+  }
+  const d = await board.expect(["DONE", "ERR"], 10000);
+  if (d !== "DONE") throw new Error("the board could not finish " + path);
+}
+
+// ---- pack files: "TPAK", u32 count, count x (u16 pathLen, path, u32 size), then the data back to back ----
+function parsePack(buf) {
+  const dv = new DataView(buf), u8 = new Uint8Array(buf);
+  if (String.fromCharCode(...u8.slice(0, 4)) !== "TPAK") throw new Error("not a TamaPoke pack");
+  let p = 4; const n = dv.getUint32(p, true); p += 4;
+  const ents = [];
+  for (let i = 0; i < n; i++) {
+    const pl = dv.getUint16(p, true); p += 2;
+    const path = new TextDecoder().decode(u8.subarray(p, p + pl)); p += pl;
+    ents.push({ path, size: dv.getUint32(p, true) }); p += 4;
+  }
+  for (const e of ents) { e.data = u8.subarray(p, p + e.size); p += e.size; }
+  return ents;
+}
+async function fetchPack(file, bar) {
+  const r = await fetch("packs/" + file);
+  if (!r.ok) throw new Error("could not download " + file);
+  const total = +r.headers.get("content-length") || 0, rd = r.body.getReader(), parts = []; let got = 0;
+  for (;;) { const { value, done } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (total) bar.style.width = (got / total * 30) + "%"; }
+  const all = new Uint8Array(got); let o = 0; for (const c of parts) { all.set(c, o); o += c.length; }
+  return all.buffer;
+}
+
+$("connect").onclick = async () => {
   try {
-    port = await navigator.serial.requestPort();
-    await port.open({ baudRate: 115200 });
-    reader = port.readable.getReader();
-    writer = port.writable.getWriter();
-    lineBuf = '';
-    log('Connected. Press "Load sprites".');
-    document.getElementById('auto').disabled = false;
-    document.getElementById('files').disabled = false;
-    document.getElementById('connect').disabled = true;
-  } catch (e) { log('Could not connect: ' + e.message); }
+    if (board) { await board.close(); board = null; }
+    const port = await navigator.serial.requestPort();
+    board = new Board(port); await board.open();
+    $("connect").textContent = "Connected - reconnect"; log("Connected.");
+    updateTotal();
+  } catch (e) { log("Could not connect: " + e.message); board = null; }
+};
+$("cancel").onclick = () => { cancelled = true; log("Cancelling after the current block..."); };
+$("send").onclick = async () => {
+  const sel = [...document.querySelectorAll("#packs input:checked")];
+  if (!board || !sel.length) return;
+  busy = true; cancelled = false; $("send").disabled = true; $("cancel").disabled = false; $("connect").disabled = true;
+  try {
+    const have = await listMons().catch(() => new Map());
+    log("Board has " + have.size + " sprite files already.");
+    for (const c of sel) {
+      const label = c.closest("label"), bar = label.querySelector(".bar"), fill = bar.firstElementChild;
+      bar.style.display = "block"; fill.style.width = "0";
+      log("Downloading " + c.dataset.file + " ...");
+      const ents = parsePack(await fetchPack(c.dataset.file, fill));
+      let done = 0, skipped = 0, sent = 0;
+      for (const e of ents) {
+        if (cancelled) throw new Error("cancelled");
+        const name = e.path.split("/").pop();
+        if (e.path.startsWith("/mons/") && have.get(name) === e.size) skipped++;
+        else { await putFile(e.path, e.data); sent++; }
+        done++; fill.style.width = (30 + 70 * done / ents.length) + "%";
+        if (sent && sent % 25 === 0 && done === sent + skipped) log("  " + done + "/" + ents.length);
+      }
+      log("  " + label.querySelector("b").textContent + ": " + sent + " sent, " + skipped + " already there.");
+      c.checked = false;
+    }
+    log("Done. Restart the board (or leave it: new sprites load when needed).");
+  } catch (e) { log("Stopped: " + e.message); }
+  busy = false; $("cancel").disabled = true; $("connect").disabled = false; updateTotal();
 };
 
-document.getElementById('auto').onclick = async () => {
-  if (!writer) { log('Connect the board first.'); return; }
-  document.getElementById('auto').disabled = true;
-  log('Downloading sprite bundle (~58 MB)...');
-  let items;
-  try {
-    // sprites.pak servido desde el mismo origen (GitHub Pages) -> sin lios de CORS
-    const resp = await fetch('sprites.pak');
-    if (!resp.ok) throw new Error('HTTP ' + resp.status);
-    items = parsePak(await resp.arrayBuffer());
-  } catch (e) { log('Could not download sprites.pak: ' + e.message); return; }
-  log(`${items.length} sprites. Sending over USB...`);
-  await sendAll(items);
-};
-
-document.getElementById('files').onchange = async (ev) => {
-  const files = [...ev.target.files];
-  const items = [];
-  for (const f of files) items.push({ name: 'mons/' + f.name, data: new Uint8Array(await f.arrayBuffer()) });
-  log(`${items.length} files. Sending...`);
-  await sendAll(items);
-};
+loadIndex();
 </script>
 </body>
 </html>

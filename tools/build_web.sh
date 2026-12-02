@@ -1,31 +1,20 @@
 #!/bin/bash
-# Regenera el firmware del instalador web: las cuatro partes que flashea
-# manifest.json (bootloader, particiones, boot_app0, app) y tamapoke.bin, la
-# imagen combinada para flashear a mano en 0x0.
-# El instalador NO usa la imagen combinada: merge-bin rellena con 0xFF el hueco
-# 0x9000-0xE000, que es la NVS, y cada actualizacion borraba la partida (#30).
-# Uso: bash tools/build_web.sh
+# Rebuilds everything the web installer serves:
+#   1. compiles and exports the firmware (needs arduino-cli; or use the Arduino IDE: Sketch > Export Compiled Binary)
+#   2. web/firmware/*.bin + web/manifest.json (the four parts, flashed at their own offsets: the NVS is skipped so
+#      updating keeps the save), and web/packs/* (one sprite pack per region + the optional music pack)
+# The merged image is NOT used by the installer: merge-bin fills the NVS gap 0x9000-0xE000 with 0xFF and every update
+# would wipe the pet, the party and the profile (#30).
+# Usage: bash tools/build_web.sh ["Plus 1.0"]
 set -e
 cd "$(dirname "$0")/.."
 FQBN="esp32:esp32:esp32s3:CDCOnBoot=cdc,FlashSize=16M,PSRAM=opi,PartitionScheme=app3M_fat9M_16MB"
 
-echo "Compilando..."
-arduino-cli compile --fqbn "$FQBN" --export-binaries .
+if command -v arduino-cli >/dev/null 2>&1; then
+  echo "Compiling..."
+  arduino-cli compile --fqbn "$FQBN" --export-binaries .
+else
+  echo "arduino-cli not found: using the binaries already exported from the Arduino IDE (build/)"
+fi
 
-B=build/esp32.esp32.esp32s3
-echo "Fusionando binarios..."
-esptool.py --chip esp32s3 merge-bin -o web/firmware/tamapoke.bin \
-  0x0     "$B/TamaPoke.ino.bootloader.bin" \
-  0x8000  "$B/TamaPoke.ino.partitions.bin" \
-  0xe000  "$B/boot_app0.bin" \
-  0x10000 "$B/TamaPoke.ino.bin"
-
-cp "$B/TamaPoke.ino.bootloader.bin" web/firmware/bootloader.bin
-cp "$B/TamaPoke.ino.partitions.bin" web/firmware/partitions.bin
-cp "$B/boot_app0.bin"               web/firmware/boot_app0.bin
-cp "$B/TamaPoke.ino.bin"            web/firmware/app.bin
-
-echo "OK -> web/firmware/tamapoke.bin ($(du -h web/firmware/tamapoke.bin | cut -f1))"
-
-echo "Empaquetando sprites..."
-python3 tools/pack_bundle.py
+python3 tools/build_web.py --version "${1:-Plus 1.0}"

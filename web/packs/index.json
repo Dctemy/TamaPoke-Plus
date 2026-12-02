@@ -1,0 +1,51 @@
+{
+ "version": "Plus 1.0",
+ "regions": [
+  {
+   "id": 0,
+   "name": "Kanto",
+   "first": 1,
+   "last": 151,
+   "files": 303,
+   "file": "region0.pack",
+   "bytes": 41747162
+  },
+  {
+   "id": 1,
+   "name": "Johto",
+   "first": 152,
+   "last": 251,
+   "files": 200,
+   "file": "region1.pack",
+   "bytes": 28126698
+  },
+  {
+   "id": 2,
+   "name": "Hoenn",
+   "first": 252,
+   "last": 386,
+   "files": 270,
+   "file": "region2.pack",
+   "bytes": 39628441
+  },
+  {
+   "id": 3,
+   "name": "Sinnoh",
+   "first": 387,
+   "last": 493,
+   "files": 214,
+   "file": "region3.pack",
+   "bytes": 34056989
+  },
+  {
+   "id": 4,
+   "name": "Unova",
+   "first": 494,
+   "last": 649,
+   "files": 285,
+   "file": "region4.pack",
+   "bytes": 41289217
+  }
+ ],
+ "music": null
+}

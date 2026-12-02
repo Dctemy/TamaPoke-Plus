@@ -30,6 +30,43 @@ TYPE_BIOME = {
 BIOME_OVERRIDE = {138: 1, 139: 1, 140: 1, 141: 1}  # Omanyte, Omastar, Kabuto, Kabutops
 
 
+# indices = bt::Type in battle_core.h
+TYPE_IDX = {
+    'normal': 0, 'fuego': 1, 'agua': 2, 'electrico': 3, 'planta': 4, 'hielo': 5,
+    'lucha': 6, 'veneno': 7, 'tierra': 8, 'volador': 9, 'psiquico': 10,
+    'bicho': 11, 'roca': 12, 'fantasma': 13, 'dragon': 14,
+}
+
+# Segundo tipo gen 1 (dex_data.py solo guarda el primero). Si coincide con el
+# primero, la especie queda monotipo. REVISAR contra tu fuente preferida.
+SECONDARY = {
+    1: 'veneno', 2: 'veneno', 3: 'veneno', 6: 'volador', 12: 'volador',
+    13: 'veneno', 14: 'veneno', 15: 'veneno', 16: 'volador', 17: 'volador',
+    18: 'volador', 21: 'volador', 22: 'volador', 31: 'tierra', 34: 'tierra',
+    41: 'volador', 42: 'volador', 43: 'veneno', 44: 'veneno', 45: 'veneno',
+    46: 'planta', 47: 'planta', 48: 'veneno', 49: 'veneno', 62: 'lucha',
+    69: 'veneno', 70: 'veneno', 71: 'veneno', 72: 'veneno', 73: 'veneno',
+    74: 'tierra', 75: 'tierra', 76: 'tierra', 79: 'psiquico', 80: 'psiquico',
+    83: 'volador', 84: 'volador', 85: 'volador', 87: 'hielo', 91: 'hielo',
+    92: 'veneno', 93: 'veneno', 94: 'veneno', 95: 'tierra', 102: 'psiquico',
+    103: 'psiquico', 111: 'roca', 112: 'roca', 121: 'psiquico', 123: 'volador',
+    124: 'psiquico', 130: 'volador', 131: 'hielo', 138: 'agua', 139: 'agua',
+    140: 'agua', 141: 'agua', 142: 'volador', 144: 'volador', 145: 'volador',
+    146: 'volador', 149: 'volador',
+}
+
+
+def catch_rate(num, evo, rar, evolved):
+    """Aproximacion por etapa y rareza (no son las tasas oficiales)."""
+    if rar == 'R_LEGENDARIO':
+        return 3
+    if evo == 0:
+        return 45          # forma final
+    if num in evolved:
+        return 120         # etapa intermedia
+    return 190 if rar == 'R_COMUN' else 90
+
+
 def main():
     out = []
     out.append("#pragma once\n#include <stdint.h>\n#include \"i18n.h\"  // gLang\n\n")
@@ -47,13 +84,16 @@ def main():
         "  uint16_t accent;      // color RGB565 del tipo para la UI\n"
         "  uint8_t bHp, bAtk, bDef, bSpe;  // base stats reales de gen 1\n"
         "  uint8_t biome;        // 0 pradera 1 playa 2 bosque 3 volcan 4 montana 5 nieve\n"
+        "  uint8_t type, type2;  // indice bt::Type (0 normal 1 fuego 2 agua 3 electrico 4 planta 5 hielo\n"
+        "                        // 6 lucha 7 veneno 8 tierra 9 volador 10 psiquico 11 bicho 12 roca 13 fantasma 14 dragon)\n"
+        "  uint8_t catchRate;    // 3..255 (mas alto = mas facil)\n"
         "};\n\n")
     # formas base = las que no son evolucion de nadie (las ramas de Eevee si lo son)
     evolved = {evo for *_, evo, _lvl in [(d[4], d[5]) for d in DEX] for evo in [_[0] for _ in [(d[4],) for d in DEX]]}
     evolved = {d[4] for d in DEX if d[4]} | {135, 136}
     rarities = []
     out.append("static const DexEntry DEX_TBL[DEX_COUNT + 1] = {\n")
-    out.append('  { "?", 0, 0, 0, 0x2946, 50, 50, 50, 50, 0 },  // 0: sin usar\n')
+    out.append('  { "?", 0, 0, 0, 0x2946, 50, 50, 50, 50, 0, 0, 0, 255 },  // 0: sin usar\n')
     for num, slug, display, typ, evo, lvl in DEX:
         acc = rgb565(TYPE_ACCENTS[typ])
         if num in evolved:
@@ -67,7 +107,10 @@ def main():
         rarities.append(rar)
         hp, atk, df, spe = BASE_STATS[num]
         bio = BIOME_OVERRIDE.get(num, TYPE_BIOME[typ])
-        out.append(f'  {{ "{display}", {evo}, {lvl}, {rar}, 0x{acc:04X}, {hp}, {atk}, {df}, {spe}, {bio} }},  // {num} {typ}\n')
+        t1 = TYPE_IDX[typ]
+        t2 = TYPE_IDX[SECONDARY.get(num, typ)]
+        cr = catch_rate(num, evo, rar, evolved)
+        out.append(f'  {{ "{display}", {evo}, {lvl}, {rar}, 0x{acc:04X}, {hp}, {atk}, {df}, {spe}, {bio}, {t1}, {t2}, {cr} }},  // {num} {typ}\n')
     out.append("};\n\n")
 
     # Solo FR y DE tienen nombre propio en gen 1; ES/IT/PT usan el ingles.
