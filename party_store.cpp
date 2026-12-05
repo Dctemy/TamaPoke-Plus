@@ -156,7 +156,23 @@ bool Collection::save(Store& s) const {
   for (int i = 0; i < 7; i++) { pf[14 + i * 2] = (uint8_t)(v[i] & 0xFF); pf[15 + i * 2] = (uint8_t)(v[i] >> 8); }
   for (int i = 0; i < 4; i++) pf[28 + i] = (uint8_t)(prof.ach >> (8 * i));
   ok &= s.write("pk3_prof", pf, sizeof pf);
+  ok &= saveWalk(s);
   return ok;
+}
+bool Collection::saveWalk(Store& s) const {
+  uint8_t w[24] = {0};
+  for (int i = 0; i < 4; i++) { w[i] = (uint8_t)(walk.total >> (8 * i)); w[4 + i] = (uint8_t)(walk.day >> (8 * i)); }
+  w[8] = (uint8_t)(walk.today & 0xFF); w[9] = (uint8_t)(walk.today >> 8);
+  w[10] = (uint8_t)(walk.best & 0xFF); w[11] = (uint8_t)(walk.best >> 8);
+  w[12] = (uint8_t)(walk.finds & 0xFF); w[13] = (uint8_t)(walk.finds >> 8);
+  w[14] = (uint8_t)(walk.sinceRoll & 0xFF); w[15] = (uint8_t)(walk.sinceRoll >> 8);
+  w[16] = walk.enabled ? 1 : 0;
+  for (int i = 0; i < 3; i++) { w[18 + i * 2] = (uint8_t)(walk.hi[i] & 0xFF); w[19 + i * 2] = (uint8_t)(walk.hi[i] >> 8); }
+  uint8_t k[12] = {0};
+  for (int i = 0; i < 4; i++) { k[i] = (uint8_t)(walk.weekId >> (8 * i)); k[4 + i] = (uint8_t)(walk.weekSteps >> (8 * i)); }
+  k[8] = walk.weekDone ? 1 : 0;
+  bool ok = s.write("pk3_walk", w, sizeof w);
+  return s.write("pk3_wk", k, sizeof k) && ok;
 }
 
 bool Collection::load(Store& s) {
@@ -185,6 +201,21 @@ bool Collection::load(Store& s) {
     for (int i = 0; i < 7; i++) *v[i] = (uint16_t)(pf[14 + i * 2] | (pf[15 + i * 2] << 8));
     prof.ach = 0; for (int i = 0; i < 4; i++) prof.ach |= (uint32_t)pf[28 + i] << (8 * i);
     any = true;
+  }
+  uint8_t wkk[12];
+  if (s.read("pk3_wk", wkk, sizeof wkk)) {
+    walk.weekId = walk.weekSteps = 0;
+    for (int i = 0; i < 4; i++) { walk.weekId |= (uint32_t)wkk[i] << (8 * i); walk.weekSteps |= (uint32_t)wkk[4 + i] << (8 * i); }
+    walk.weekDone = wkk[8] != 0;
+  }
+  uint8_t wk[24];
+  if (s.read("pk3_walk", wk, sizeof wk)) {
+    walk.total = walk.day = 0;
+    for (int i = 0; i < 4; i++) { walk.total |= (uint32_t)wk[i] << (8 * i); walk.day |= (uint32_t)wk[4 + i] << (8 * i); }
+    walk.today = (uint16_t)(wk[8] | (wk[9] << 8)); walk.best = (uint16_t)(wk[10] | (wk[11] << 8));
+    walk.finds = (uint16_t)(wk[12] | (wk[13] << 8)); walk.sinceRoll = (uint16_t)(wk[14] | (wk[15] << 8));
+    walk.enabled = wk[16] != 0;
+    for (int i = 0; i < 3; i++) walk.hi[i] = (uint16_t)(wk[18 + i * 2] | (wk[19 + i * 2] << 8));
   }
   if (any) return true;
 

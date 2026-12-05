@@ -46,5 +46,5 @@ TamaPoke's own code (firmware and tools) is original work.
 TamaPoke Plus is a fork of [socquique/TamaPoke](https://github.com/socquique/TamaPoke) (CC BY-NC-SA 4.0) and keeps its license.
 The battle, party, box, profile and achievement code and the web installer pages are new in the fork.
 
-The battle and victory songs used by the author's own build are **Nintendo's** and are deliberately **not** distributed
-here; `tools/make_music.py` converts music you provide yourself.
+All music (battle theme, victory fanfare, intro tune) is original, composed for this project and generated
+by `tools/compose_music.py`. Professor Tamapoke is the project's own character; his sprite (`intro.cpp`) was supplied by the project owner.

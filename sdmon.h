@@ -37,6 +37,7 @@ struct PmdMon {
   uint16_t pal[256];
   uint8_t *blob = nullptr;
   PmdAct acts[PMD_NACTS];
+  uint8_t fitS = 0;   // zoom that makes the VISIBLE body ~170 px tall (0 = not worked out yet)
 
   bool load(int16_t dexNum, bool shiny = false);
   void unload();

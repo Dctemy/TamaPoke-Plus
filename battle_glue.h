@@ -55,3 +55,20 @@ int  profileTap(int x, int y);                       // 0 none, 1 = edit the nam
 void profileRender(Arduino_GFX* g, Pet& pet);        // the caller then does flushUI()
 uint32_t profileKey();
 void achCheck();
+
+// ---- WALK + TRAIN (Plus 1.1) ----
+// The WALK page is the page left of MOVES; movesPageActive() / Swipe / Tap / Render cover it too.
+void walkBegin();                                    // setup(): finds the motion sensor
+void walkTick(Pet& pet);                             // every loop(): steps, bond, items found (never while drawing)
+uint32_t walkSleepCapMs();                           // idleWait(): the longest nap that still follows a walking rhythm
+void walkSetMode(int m);                             // 0 steps, 1 shake (punch bag)
+uint16_t walkTakeSwings();                           // swings of a hard shake since the last call (strength training)
+bool walkImu();                                      // the board has a working motion sensor
+bool walkPollFind(char* text, int cap);              // a walking find to announce ("Found Potion x2!")
+void trainSetSprite(bool (*fn)(int dex, int cx, int cy));   // species sprite for the whack-a-mole targets
+bool trainActive();                                  // the TRAIN menu or a minigame owns the display
+void trainOpen(Pet& pet);
+void trainClose();
+void trainTouch(bool down, int x, int y);            // every touch poll while trainActive()
+void trainRender(Arduino_GFX* g, Pet& pet);          // the caller then does flushUI()
+bool trainTakeStrength();                            // STRENGTH picked: the caller starts the punch bag

@@ -17,7 +17,18 @@ constexpr int PL_X = 150,  PL_FEET = 240,  PL_H = 118;
 constexpr bool kFlipPlayer = false, kFlipFoe = false;   // set if PMD sprites face the wrong way
 
 struct R { int x, y, w, h; };
-inline bool inR(const R& r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+constexpr int kHitSlop = 10;   // fingers are bigger than the 30 px pills
+inline bool inR(const R& r, int x, int y) { return x >= r.x - kHitSlop && x < r.x + r.w + kHitSlop && y >= r.y - kHitSlop && y < r.y + r.h + kHitSlop; }
+inline int nearestR(const R* rs, int n, int x, int y, int slop = 14) {
+  int best = -1; long bd = (long)slop * slop * 2 + 1;
+  for (int i = 0; i < n; i++) {
+    int dx = x < rs[i].x ? rs[i].x - x : (x >= rs[i].x + rs[i].w ? x - (rs[i].x + rs[i].w - 1) : 0);
+    int dy = y < rs[i].y ? rs[i].y - y : (y >= rs[i].y + rs[i].h ? y - (rs[i].y + rs[i].h - 1) : 0);
+    long d = (long)dx * dx + (long)dy * dy;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
 constexpr R kMsg   {70, 262, 326, 60};
 constexpr R kFight {87, 338, 92, 42}, kBall {187, 352, 92, 42}, kRun {287, 338, 92, 42};   // 3-button ball page
 constexpr R kMenu[4] = {{104, 326, 122, 30}, {240, 326, 122, 30}, {104, 364, 122, 30}, {240, 364, 122, 30}};  // FIGHT BALL ITEM RUN
@@ -300,12 +311,16 @@ void BattleScreen::onTap(int x, int y) {
     case P_PLAY:  evT0_ = now_ - evDur(log_.ev[evIdx_]); break;      // tap = skip ahead
     case P_END:   phase_ = P_DONE; break;
     case P_MENU:
-      if (inR(kMenu[0], x, y)) phase_ = P_MOVES;
-      else if (inR(kMenu[1], x, y)) {
-        if (battle_.wild) phase_ = P_BALLS;
-        else snprintf(text_, sizeof text_, "You can't catch a trainer's mon!");
-      } else if (inR(kMenu[2], x, y)) phase_ = P_ITEMS;
-      else if (inR(kMenu[3], x, y)) submit({A_RUN, 0});
+      switch (nearestR(kMenu, 4, x, y)) {          // the four pills sit close together: pick the nearest one
+        case 0: phase_ = P_MOVES; break;
+        case 1:
+          if (battle_.wild) phase_ = P_BALLS;
+          else snprintf(text_, sizeof text_, "You can't catch a trainer's mon!");
+          break;
+        case 2: phase_ = P_ITEMS; break;
+        case 3: submit({A_RUN, 0}); break;
+        default: break;
+      }
       break;
     case P_ITEMS:
       if (inR(kBack, x, y)) { toMenu(); break; }

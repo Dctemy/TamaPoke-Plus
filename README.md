@@ -2,7 +2,7 @@
 
 [![Flash in browser](https://img.shields.io/badge/flash-in%20browser-FF6B00?logo=googlechrome&logoColor=white)](https://dctemy.github.io/TamaPoke-Plus/web/)
 ![Board](https://img.shields.io/badge/board-ESP32--S3%20round%20AMOLED-E7352C?logo=espressif&logoColor=white)
-![Version](https://img.shields.io/badge/Plus-1.0-8A2BE2)
+![Version](https://img.shields.io/badge/Plus-1.1-8A2BE2)
 ![Pokedex](https://img.shields.io/badge/pok%C3%A9dex-649%20(Gen%201--5)-FFCB05)
 ![Code](https://img.shields.io/badge/code-CC%20BY--NC--SA%204.0-blue)
 
@@ -27,7 +27,10 @@ Gen 1-5 (649 species), and a better web installer.
 | **Player profile** | Swipe down (clock), then swipe left: your name (tap to edit), wins/losses, catches, badges, Pokédex progress, cycles and farewells. |
 | **Medals** | 30 achievements (battles, catches, badges, Pokédex milestones, each region complete, shiny, first cycle, good/bad farewell...) plus your pet's own 8 medals, all in one grid. Tap a medal for what it asks. A banner and a jingle announce new ones. |
 | **Farewell goes to the Box** | When a pet's cycle ends with the farewell, that Pokémon is added to your Box (level, genes, name kept). A runaway is not boxed. |
-| **Sound** | Battle theme (loop), victory jingle and an 8-bit "womp womp" for a loss. The songs are **not included** in this repo, see [Music](#music-bring-your-own). |
+| **Sound** | Original chiptune music made by the firmware itself: battle theme (loop), a victory fanfare, the intro tune, plus an 8-bit "womp womp" for a loss. Nothing to download or copy. |
+| **Training** | One minigame per stat: SPEED (whack-a-mole), DEFENSE (keep the ball up), STRENGTH (punch bag or shake the device). |
+| **Walking** | A real-walking step counter (IMU) on the **Walk** tab next to Moves: finds items and builds bond (full at ~30,000 steps), which slows food, joy and hygiene decay by up to 30%. |
+| **Intro** | Professor Tamapoke welcomes you and lets you pick a Gen 1 starter. |
 | **Same look in every menu** | One shared style: two text sizes, pill buttons, cream cards, page dots. |
 | **Web installer 2.0** | Flash the firmware and choose the region sprite packs in the browser. |
 
@@ -84,21 +87,15 @@ Without `bdex.h` / `movedb.h` the firmware still compiles: Gen 2-5 stay locked a
 
 ```bash
 # Arduino IDE 2: Sketch > Export Compiled Binary (creates build/esp32.esp32.esp32s3/)
-python3 tools/build_web.py --version "Plus 1.1" --no-music
+python3 tools/build_web.py --version "Plus 1.1"
 # then commit web/ and serve it with GitHub Pages
 ```
 
 `build_web.py` copies the four firmware parts (bootloader, partitions, boot_app0, app: **not** the merged image, which would wipe the saved game), writes `web/manifest.json`, and packs the sprites into one file per region under `web/packs/`. See [`web/README.md`](web/README.md).
 
-### Music (bring your own)
+### Music
 
-The battle and victory songs are Nintendo's, so they are **not** in this repo or the public installer. To use music, convert your own files:
-
-```bash
-python3 tools/make_music.py my_battle.mp3  music/battle.pcm
-python3 tools/make_music.py my_victory.mp3 music/win.pcm --seconds 4
-python3 tools/build_web.py --version "Plus 1.0"      # without --no-music: adds a "Battle music" pack for your own copy of the page
-```
+The songs are original and synthesised on the device (`musicsynth.h`, notes in `songs.h`). To change them edit `tools/compose_music.py` and run it; `python3 test/plus/render_music.cpp`-style WAV previews come from `test/plus/render_music.cpp`.
 
 Needs ffmpeg. The files end up on the board as `/mons/battle.pcm` and `/mons/win.pcm` (the board's `PUT` command cannot create folders). They are 8-bit 16 kHz mono (1 s = 16 KB) and play from PSRAM. Without them the game is silent in fights except for the sound effects.
 
@@ -120,8 +117,11 @@ The original suite (`test/run_tests.sh`) is unchanged.
 - `battle_glue.*` - the only part that knows the pet; hooks the screens into `TamaPoke.ino`
 - `party_store.*` - party, box, bag, Pokédex extension (152-649), profile and achievements in NVS (`tpkbox`)
 - `profile.*` - the 30 achievements (pure logic)
+- `walk*.{h,cpp}`, `motion.h`, `imu.*` - pedometer, walking items, bond, motion sensing
+- `minigames.*`, `train_ui.*`, `intro.*` - training games, their screens, the Professor intro
+- `musicsynth.h`, `songs.h`, `audio.*` - chiptune engine and songs
 - `battle_sfx.*`, `battle_loot.*` - the sound queue and the loot tables
-- `tools/gen_bdex.py`, `gen_moves.py`, `pack_range.py`, `make_music.py`, `build_web.py` - data and release pipeline
+- `tools/gen_bdex.py`, `gen_moves.py`, `pack_range.py`, `compose_music.py`, `build_web.py` - data and release pipeline
 - `web/` - installer page + `packs/` (generated)
 - `docs/img/` - the render previews above
 

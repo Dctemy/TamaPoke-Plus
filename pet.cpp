@@ -46,6 +46,36 @@ static uint8_t dropTo(uint8_t v, uint8_t d, uint8_t fl) {
   return (v - fl > d) ? v - d : fl;
 }
 
+// El vinculo de CAMINAR (walkBond: 300 pasos = 1 punto, 30.000 = 100) frena la caida de comida, alegria y limpieza hasta un 30 % (BOND_SLOWDOWN_PCT). Se escala en
+// punto fijo y se acumula el resto, asi -2 por minuto con un 30 % menos son -1,4 de media, no -1 ni -2.
+uint8_t Pet::bondScale(uint8_t amount, uint8_t which) {
+  uint32_t f = 10000u - (uint32_t)BOND_SLOWDOWN_PCT * 100u * totalBond() / 100u;   // 7000..10000
+  uint32_t acc = decayAcc[which] + (uint32_t)amount * f * 256u / 10000u;
+  decayAcc[which] = (uint16_t)(acc & 255u);
+  return (uint8_t)(acc >> 8);
+}
+
+void Pet::addGoalBond(uint8_t n) {
+  unsigned g = (unsigned)goalBond + n;
+  goalBond = (uint8_t)(g > GOAL_BOND_MAX ? GOAL_BOND_MAX : g);
+  checkMedals();
+  pendingSave = true;
+}
+
+void Pet::loseBond(uint8_t n) {
+  uint8_t c = bond < n ? bond : n;
+  bond = (uint8_t)(bond - c);
+  n = (uint8_t)(n - c);
+  goalBond = (uint8_t)(goalBond > n ? goalBond - n : 0);
+  pendingSave = true;
+}
+
+void Pet::addSteps(uint32_t n) {
+  if (n == 0 || isEgg() || ceremony != CER_NONE || starterPick) return;
+  walkSteps += n;
+  pendingSave = true;
+}
+
 void Pet::setClock(uint32_t nowEpoch) {
   lastSeenEpoch = nowEpoch;
   if (nowEpoch) save();  // persiste ya: un corte de luz no pierde la referencia
@@ -71,16 +101,16 @@ void Pet::syncClock(uint32_t nowEpoch) {
     if (sleeping) {  // descanso: baja lento y con suelo, igual que en vivo
       energy = clamp100(energy + 6);
       if (ageMinutes % 2 == 0) {
-        fullness = dropTo(fullness, 1, 30);
-        joy = dropTo(joy, 1, 35);
+        fullness = dropTo(fullness, bondScale(1, 0), 30);
+        joy = dropTo(joy, bondScale(1, 1), 35);
       }
-      if (ageMinutes % 3 == 0) hygiene = dropTo(hygiene, 1, 45);
+      if (ageMinutes % 3 == 0) hygiene = dropTo(hygiene, bondScale(1, 2), 45);
       continue;
     }
-    fullness = dropTo(fullness, 2, 15);
+    fullness = dropTo(fullness, bondScale(2, 0), 15);
     energy = dropTo(energy, 1, 15);
-    hygiene = dropTo(hygiene, 1, 15);
-    joy = dropTo(joy, 1, 15);
+    hygiene = dropTo(hygiene, bondScale(1, 2), 15);
+    joy = dropTo(joy, bondScale(1, 1), 15);
   }
   if (!isEgg()) {
     if (!sleeping) {  // durmiendo no ensucia
@@ -127,10 +157,10 @@ void Pet::tick() {
     energy = clamp100(energy + 6);
     if (weight > 0 && ageMinutes % 3 == 0) weight--;
     if (ageMinutes % 2 == 0) {                 // ~4x mas lento que despierto
-      fullness = dropTo(fullness, 1, 30);
-      joy = dropTo(joy, 1, 35);
+      fullness = dropTo(fullness, bondScale(1, 0), 30);
+      joy = dropTo(joy, bondScale(1, 1), 35);
     }
-    if (ageMinutes % 3 == 0) hygiene = dropTo(hygiene, 1, 45);
+    if (ageMinutes % 3 == 0) hygiene = dropTo(hygiene, bondScale(1, 2), 45);
     checkMedals();  // aun puede cruzar un nivel por edad mientras duerme
     if (++ticksSinceSave >= 5) pendingSave = true;
     return;
@@ -138,11 +168,11 @@ void Pet::tick() {
 
   if (ageMinutes % MINUTES_PER_LEVEL == 0) sfxPlay(SFX_LEVEL);  // subio de nivel (despierto)
 
-  fullness = clamp100(fullness - 2);
+  fullness = clamp100(fullness - bondScale(2, 0));
   energy = clamp100(energy - 1);
   if (fullness > 40 && poops < 3 && random(100) < 15) poops++;
 
-  hygiene = clamp100(hygiene - 1 - 4 * poops);
+  hygiene = clamp100(hygiene - bondScale(1 + 4 * poops, 2));
   // el sobrepeso da pereza: la energia cae el doble
   if (weight > 50) energy = clamp100(energy - 1);
   if (weight > 0 && ageMinutes % 3 == 0) weight--;
@@ -160,7 +190,7 @@ void Pet::tick() {
   int dJoy = -1;
   if (fullness < 30) dJoy -= 2;
   if (hygiene < 30) dJoy -= 2;
-  joy = clamp100(joy + dJoy);
+  joy = clamp100(joy - bondScale((uint8_t)-dJoy, 1));
 
   // Descuido: dejar una estadistica por los suelos cuenta como error de
   // cuidado (con enfriamiento para no contar el mismo descuido cada minuto)
@@ -168,9 +198,7 @@ void Pet::tick() {
   if (lowestStat() <= 10 && mistakeCooldown == 0) {
     careMistakes++;
     mistakeCooldown = 60;
-    if (bond > 1) bond--;  // el descuido enfria el vinculo, pero sin arrasarlo:
-                           // a -3 cada 30 min se perdia mucho mas de lo que se
-                           // podia ganar en todo un dia y el vinculo se atascaba
+    loseBond(SLIP_BOND_LOSS);  // each care slip-up costs 5 bond points (care part first, then the goal part)
   }
 
   checkMedals();  // la evolucion la dispara el usuario (canEvolveNow + tap), no el tick
@@ -260,7 +288,7 @@ void Pet::registerSpecies(int16_t dex) {
 // la racha y el vinculo mejoran el sorteo del huevo (0..~14)
 int Pet::careBonus() const {
   int s = streak > 30 ? 30 : streak;
-  return s / 3 + bond / 25;
+  return s / 3 + totalBond() / 25;
 }
 
 // primer cuidado del dia: avanza la racha y afianza el vinculo
@@ -277,7 +305,7 @@ void Pet::registerCare() {
   lastCareDay = d;
   bondToday = 0;
   if (streak > bestStreak) bestStreak = streak;
-  bond = clamp100(bond + 4);
+  bond = (uint8_t)(bond + 4 > CARE_BOND_MAX ? CARE_BOND_MAX : bond + 4);
   uint16_t ms = (streak >= 100) ? 100 : (streak >= 30) ? 30
               : (streak >= 7)   ? 7   : (streak >= 3)  ? 3 : 0;
   if (ms > lastMilestone) {
@@ -290,7 +318,7 @@ void Pet::registerCare() {
 
 void Pet::addBond(uint8_t amt) {
   if (bondToday >= 20) return;  // tope diario: el vinculo no se farmea
-  bond = clamp100(bond + amt);
+  bond = (uint8_t)(bond + amt > CARE_BOND_MAX ? CARE_BOND_MAX : bond + amt);
   bondToday += amt;
 }
 
@@ -302,7 +330,7 @@ void Pet::checkMedals() {
   if (level() >= 50) medals |= MED_LV50;
   if (berryKnown) medals |= MED_BERRY;
   if (streak >= 7) medals |= MED_STREAK7;
-  if (bond >= 100) medals |= MED_BOND;
+  if (totalBond() >= 100) medals |= MED_BOND;
   if (DEX_TBL[speciesId].evolvesTo == 0) medals |= MED_FINAL;
   if (weight == 0 && level() >= 5 && careMistakes == 0) medals |= MED_FIT;
   uint16_t gained = medals & ~before;
@@ -393,8 +421,10 @@ void Pet::hatch() {
   geneSpe = 90 + random(21);
   trAtk = trDef = trSpe = 0;
   berryKnown = false;
-  bond = 0;          // vinculo, medallas y nombre son del individuo
+  bond = 0; goalBond = 0;          // vinculo, medallas y nombre son del individuo
   bondToday = 0;
+  walkSteps = 0;
+  stepAcc = 0;
   medals = 0;
   newMedal = 0;
   nick[0] = 0;
@@ -508,6 +538,60 @@ uint8_t Pet::trainStrength(uint16_t hits) {
   return gain;
 }
 
+// Comun a los minijuegos de entrenamiento: cansan, dan hambre, alegran, cuentan como cuidado y suben el vinculo.
+static uint8_t addTraining(uint8_t &stat, uint8_t gain) {
+  uint8_t before = stat;
+  uint16_t v = (uint16_t)stat + gain;
+  stat = v > 100 ? 100 : (uint8_t)v;
+  return stat - before;
+}
+
+uint8_t Pet::trainSpeed(uint16_t score) {
+  if (ceremony != CER_NONE || isEgg()) return 0;
+  uint8_t gain = addTraining(trSpe, (uint8_t)(score / 2 > 18 ? 18 : score / 2));  // tope por sesion, como la fuerza
+  energy = dropTo(energy, 10, 5);
+  fullness = dropTo(fullness, 4, 5);
+  joy = clamp100(joy + 6);
+  int burn = (int)weight - score;
+  weight = burn > 0 ? burn : 0;
+  if (score >= 12) heartUntil = millis() + HEART_MS;
+  addBond(2);
+  registerCare();
+  save();
+  return gain;
+}
+
+uint8_t Pet::trainDefense(uint16_t score) {
+  if (ceremony != CER_NONE || isEgg()) return 0;
+  uint8_t gain = addTraining(trDef, (uint8_t)(score / 3 > 18 ? 18 : score / 3));
+  energy = dropTo(energy, 10, 5);
+  fullness = dropTo(fullness, 4, 5);
+  joy = clamp100(joy + 6);
+  int burn = (int)weight - score;
+  weight = burn > 0 ? burn : 0;
+  if (score >= 15) heartUntil = millis() + HEART_MS;
+  addBond(2);
+  registerCare();
+  save();
+  return gain;
+}
+
+// score = seconds kept in balance; the work burns weight (and nothing else is trained)
+uint8_t Pet::trainWeight(uint16_t score) {
+  if (ceremony != CER_NONE || isEgg()) return 0;
+  uint8_t before = weight;
+  int burn = (int)weight - (int)score * 2;
+  weight = burn > 0 ? burn : 0;
+  energy = dropTo(energy, 8, 5);
+  fullness = dropTo(fullness, 4, 5);
+  joy = clamp100(joy + 6);
+  if (score >= 12) heartUntil = millis() + HEART_MS;
+  addBond(2);
+  registerCare();
+  save();
+  return before - weight;
+}
+
 void Pet::play() {
   if (ceremony != CER_NONE) return;
   if (isEgg() || sleeping) return;
@@ -591,6 +675,9 @@ void Pet::save() {
   prefs.putUShort("bstrk", bestStreak);
   prefs.putUInt("cday", lastCareDay);
   prefs.putUChar("bond", bond);
+  prefs.putUChar("gbond", goalBond);
+  prefs.putUInt("wsteps", walkSteps);
+  prefs.putUShort("wacc", stepAcc);
   prefs.putUShort("medal", medals);
   prefs.putUShort("tmedal", totalMedals);
   prefs.putUShort("mstone", lastMilestone);
@@ -643,6 +730,11 @@ void Pet::load() {
   bestStreak = prefs.getUShort("bstrk", 0);
   lastCareDay = prefs.getUInt("cday", 0);
   bond = prefs.getUChar("bond", 0);
+  goalBond = prefs.getUChar("gbond", 0);
+  if (bond > CARE_BOND_MAX) bond = CARE_BOND_MAX;       // the care part tops out at 50 now
+  if (goalBond > GOAL_BOND_MAX) goalBond = GOAL_BOND_MAX;
+  walkSteps = prefs.getUInt("wsteps", 0);
+  stepAcc = prefs.getUShort("wacc", 0);
   medals = prefs.getUShort("medal", 0);
   totalMedals = prefs.getUShort("tmedal", 0);
   lastMilestone = prefs.getUShort("mstone", 0);

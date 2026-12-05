@@ -50,7 +50,7 @@ jobs:
           .
 
       - name: Build the installer files (firmware parts + manifest)
-        run: python3 tools/build_web.py --firmware-only --no-music --version "Plus ${{ steps.v.outputs.num }}" --out "$RUNNER_TEMP/web_out"
+        run: python3 tools/build_web.py --firmware-only --version "Plus ${{ steps.v.outputs.num }}" --out "$RUNNER_TEMP/web_out"
 
       - name: Commit them to main
         run: |

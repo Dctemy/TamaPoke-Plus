@@ -32,7 +32,7 @@
 <body>
 <main>
   <h1>TamaPoke Battle</h1>
-  <p class="mute">Flash the firmware and load the sprite packs and music onto your ESP32-S3 AMOLED board straight from the browser. No tools to install.</p>
+  <p class="mute">Flash the firmware and load the sprite packs onto your ESP32-S3 AMOLED board straight from the browser. No tools to install.</p>
   <div class="warn" id="nosupport"><b>This browser can't talk to USB serial.</b> Use Chrome or Edge on a computer (not a phone), over https.</div>
 
   <section class="card">
@@ -49,8 +49,8 @@
   </section>
 
   <section class="card">
-    <h2><span class="step">2</span>Choose the region packs and music</h2>
-    <p class="mute">Sprites for the Pok&eacute;mon of each region (normal + shiny) and the battle music. Pick only what you want; you can come back and add more later. Files already on the board with the same size are skipped.</p>
+    <h2><span class="step">2</span>Choose the region packs</h2>
+    <p class="mute">Sprites for the Pok&eacute;mon of each region (normal + shiny). Pick only what you want; you can come back and add more later. Files already on the board with the same size are skipped.</p>
     <div class="packs" id="packs"><p class="mute">Loading list&hellip;</p></div>
     <div class="row"><button class="secondary" id="all" type="button">Select all</button><button class="secondary" id="none" type="button">Select none</button><span class="mute" id="total"></span></div>
   </section>
@@ -64,6 +64,16 @@
       <button id="cancel" class="secondary" type="button" disabled>Cancel</button>
     </div>
     <div id="log" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2><span class="step">4</span>Save data: back up or restore</h2>
+    <p class="mute">Your Pok&eacute;mon, party, box, bag, badges and step counters live in the board's settings area (NVS, 20 KB at 0x9000). <b>Download</b> makes a copy you can keep; <b>Restore</b> writes a copy back (it replaces the save that is on the board now). Close other tabs that use the serial port first. If connecting fails, unplug the board, hold BOOT while plugging it in, then try again.</p>
+    <div class="row">
+      <button id="saveDl" type="button">Download save</button>
+      <label class="secondary-file"><input type="file" id="saveFile" accept=".bin,.nvs" hidden><button class="secondary" id="saveUp" type="button">Restore save from file&hellip;</button></label>
+    </div>
+    <div id="saveLog" class="mute" aria-live="polite" style="margin-top:10px;white-space:pre-wrap"></div>
   </section>
 
   <p class="mute">Sprites: PMD SpriteCollab (CC BY-NC). Non-commercial fan project. Based on TamaPoke by socquique.</p>
@@ -97,7 +107,6 @@ async function loadIndex() {
   const box = $("packs"); box.innerHTML = "";
   const items = index.regions.map((r) => ({ id: "r" + r.id, title: r.name + " (Gen " + (r.id + 1) + ")",
     sub: "#" + r.first + " - #" + r.last + ", " + r.files + " sprites", file: r.file, bytes: r.bytes }));
-  if (index.music) items.push({ id: "music", title: "Battle music", sub: "battle theme + victory jingle", file: index.music.file, bytes: index.music.bytes });
   for (const it of items) {
     const l = document.createElement("label"); l.className = "pack" + (it.bytes ? "" : " off");
     l.innerHTML = '<input type="checkbox" data-id="' + it.id + '" data-file="' + it.file + '" data-bytes="' + it.bytes + '"' + (it.bytes ? "" : " disabled") + '>' +
@@ -241,6 +250,66 @@ $("send").onclick = async () => {
 };
 
 loadIndex();
+</script>
+<script type="module">
+// Save backup / restore: read or write the NVS partition (0x9000, 0x5000 bytes) with esptool-js over Web Serial.
+const NVS_ADDR = 0x9000, NVS_SIZE = 0x5000;
+const out = document.getElementById("saveLog");
+const say = (t) => { out.textContent = t; };
+let busySave = false;
+
+async function withLoader(job) {
+  if (!("serial" in navigator)) { say("This browser can't talk to USB serial. Use Chrome or Edge over https."); return; }
+  if (busySave) return;
+  busySave = true;
+  let transport = null;
+  try {
+    say("Loading the flash tool\u2026");
+    const { ESPLoader, Transport } = await import("https://cdn.jsdelivr.net/npm/esptool-js@0.6.0/bundle.js");
+    say("Pick the board's serial port\u2026");
+    const port = await navigator.serial.requestPort();
+    transport = new Transport(port, true);
+    const loader = new ESPLoader({ transport, baudrate: 115200,
+      terminal: { clean() {}, writeLine() {}, write() {} } });
+    say("Connecting\u2026");
+    await loader.main();
+    await job(loader);
+    await loader.after("hard_reset");
+  } catch (e) {
+    say("Failed: " + (e && e.message ? e.message : e) + "\nTip: close other tabs using the port; unplug, hold BOOT, plug in, try again.");
+  } finally {
+    try { if (transport) await transport.disconnect(); } catch (e) { /* already closed */ }
+    busySave = false;
+  }
+}
+
+document.getElementById("saveDl").onclick = () => withLoader(async (loader) => {
+  say("Reading the save\u2026");
+  const data = await loader.readFlash(NVS_ADDR, NVS_SIZE, (pkt, done, total) => say("Reading the save\u2026 " + Math.round(100 * done / total) + "%"));
+  if (data.every((b) => b === 0xff)) { say("The save area is empty (a new or erased board). Nothing to back up."); return; }
+  const d = new Date(), z = (n) => String(n).padStart(2, "0");
+  const name = "tamapoke-save-" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()) + ".bin";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([data], { type: "application/octet-stream" }));
+  a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  say("Saved " + name + " (" + data.length + " bytes). Keep it somewhere safe.");
+});
+
+document.getElementById("saveUp").onclick = () => document.getElementById("saveFile").click();
+document.getElementById("saveFile").onchange = async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = "";
+  if (!f) return;
+  const buf = new Uint8Array(await f.arrayBuffer());
+  if (buf.length !== NVS_SIZE) { say("That file is " + buf.length + " bytes; a TamaPoke save is exactly " + NVS_SIZE + ". Not restoring."); return; }
+  if (buf.every((b) => b === 0xff)) { say("That file is an empty save. Not restoring."); return; }
+  if (!confirm("Replace the save on the board with " + f.name + "?\nThe current Pok\u00e9mon, party, box and bag will be overwritten.")) return;
+  withLoader(async (loader) => {
+    say("Writing the save\u2026");
+    await loader.writeFlash({ fileArray: [{ data: buf, address: NVS_ADDR }], flashMode: "keep", flashFreq: "keep", flashSize: "keep",
+      eraseAll: false, compress: true, reportProgress: (i, w, t) => say("Writing the save\u2026 " + Math.round(100 * w / t) + "%") });
+    say("Done. The board restarts with the restored save.");
+  });
+};
 </script>
 </body>
 </html>

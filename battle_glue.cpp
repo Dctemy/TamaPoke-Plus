@@ -1,3 +1,4 @@
+#include <math.h>
 #include "battle_glue.h"
 #include "moves_ui.h"
 #include "ui_common.h"
@@ -8,6 +9,13 @@
 #include "party_ui.h"
 #include "profile.h"
 #include "profile_ui.h"
+#include "walk.h"
+#include "walk_ui.h"
+#include "motion.h"
+#include "imu.h"
+#include "minigames.h"
+#include "train_ui.h"
+#include "rtcbat.h"
 #include "species_db.h"
 #include "pet.h"
 #include "dex.h"
@@ -150,7 +158,7 @@ pk::PokeRec capture(const Pet& p) {
   r.geneAtk = p.geneAtk; r.geneDef = p.geneDef; r.geneSpe = p.geneSpe;
   r.trAtk = p.trAtk; r.trDef = p.trDef; r.trSpe = p.trSpe;
   r.fullness = p.fullness; r.joy = p.joy; r.energy = p.energy; r.hygiene = p.hygiene;
-  r.weight = p.weight; r.bond = p.bond; r.careMistakes = p.careMistakes; r.medals = p.medals;
+  r.weight = p.weight; r.bond = p.totalBond(); r.careMistakes = p.careMistakes; r.medals = p.medals;
   strncpy(r.nick, p.nick, 11); r.nick[11] = 0;
   memcpy(r.moves, coll.party[0].moves, sizeof r.moves);     // the move picks belong to the mirror, not to Pet
   return r;
@@ -163,7 +171,7 @@ void apply(Pet& p, const pk::PokeRec& r) {
   p.geneAtk = r.geneAtk; p.geneDef = r.geneDef; p.geneSpe = r.geneSpe;
   p.trAtk = r.trAtk; p.trDef = r.trDef; p.trSpe = r.trSpe;
   p.fullness = r.fullness; p.joy = r.joy; p.energy = r.energy; p.hygiene = r.hygiene;
-  p.weight = r.weight; p.bond = r.bond; p.careMistakes = r.careMistakes; p.medals = r.medals;
+  p.weight = r.weight; p.bond = r.bond > Pet::CARE_BOND_MAX ? Pet::CARE_BOND_MAX : r.bond; p.goalBond = (uint8_t)(r.bond - p.bond); p.careMistakes = r.careMistakes; p.medals = r.medals;
   p.poops = 0;
   strncpy(p.nick, r.nick, 11); p.nick[11] = 0;
   p.saveNow();                       // needs the one-line public wrapper added to pet.h
@@ -301,6 +309,7 @@ int lootLines(const bt::Drop* d, int n, char lines[][40]) {
 // ---- gym runs: your party fights the leader's team, one after another ----
 struct GymRun : bt::TeamProvider {
   bool active = false;
+  bool wild = false;                                    // wild fight: your party still swaps in, the foe is a single Pokemon
   int region = 0, idx = 0, foeIdx = 0, plIdx = 0, plCount = 0;
   bt::Mon pl[6];
 
@@ -321,6 +330,7 @@ struct GymRun : bt::TeamProvider {
   }
   bool nextFoe(bt::Mon& out, const PmdMon*& spr) override {
     pl[plIdx].hp = scr.player().hp;                      // your Pokemon keeps its HP between the leader's Pokemon
+    if (wild) return false;
     const gym::Gym& g = gym::get(region, idx);
     if (++foeIdx >= g.n) return false;
     out = trainerMon(g.team[foeIdx]);
@@ -368,7 +378,6 @@ void finishGym() {
   bt::Outcome o = scr.result();
   const gym::Gym& g = gym::get(run.region, run.idx);
   const uint32_t now = millis();
-  adj(gPet->energy, -15);
   if (o == bt::O_WON) {
     adj(gPet->joy, +10);
     coll.prof.wins++;
@@ -398,7 +407,6 @@ void finish() {
   else {
     const bt::Outcome o = scr.result();
     const uint32_t now = millis();
-    adj(gPet->energy, -10);
     bt::Rng lr(hwRandom() ^ now);
     bt::Drop d[8]; int nd = 0;
     char lines[7][40]; int n = 0;
@@ -438,7 +446,6 @@ void finish() {
 
 bool beginWild(Pet& pet, const PmdMon* playerSprite, uint32_t nowMs) {
   if (pet.isEgg())  { lastErr = "An egg can't battle"; return false; }
-  if (pet.sleeping) { lastErr = "Your pet is asleep";  return false; }
   if (pet.ceremony) { lastErr = "Not right now";       return false; }
   if (coll.full())  { lastErr = "Box is full! Make room"; return false; }
 
@@ -461,7 +468,11 @@ bool beginWild(Pet& pet, const PmdMon* playerSprite, uint32_t nowMs) {
   foeShiny = r.range(kShinyOdds) == 0;
   loadSprite(foePmd, foeDex, foeShiny);                  // if it fails the screen draws a placeholder blob
   run.active = false;
-  scr.setTrainer(nullptr, nullptr);
+  run.wild = true;                                       // next healthy party member comes in automatically when one faints
+  run.plCount = 0;
+  for (int s = 0; s < pk::PARTY_SIZE; s++) if (!coll.party[s].empty()) run.pl[run.plCount++] = buildPartyMon(coll.party[s]);
+  run.pl[0] = me; run.plIdx = 0;
+  scr.setTrainer(nullptr, &run);
   scr.begin(me, foe, true, seed ^ 0x9E3779B9u, playerSprite, foePmd.loaded ? &foePmd : nullptr, coll.items, nowMs);
   scr.setFoeSkill(kWildAiSkill);
   mode = M_FIGHT;
@@ -471,13 +482,12 @@ bool beginWild(Pet& pet, const PmdMon* playerSprite, uint32_t nowMs) {
 
 bool beginGym(Pet& pet, const PmdMon* playerSprite, int region, int idx, uint32_t nowMs) {
   if (pet.isEgg())  { lastErr = "An egg can't battle"; return false; }
-  if (pet.sleeping) { lastErr = "Your pet is asleep";  return false; }
   if (pet.ceremony) { lastErr = "Not right now";       return false; }
   const gym::Gym& g = gym::get(region, idx);
   coll.party[0] = capture(pet);
   run.plCount = 0;
   for (int s = 0; s < pk::PARTY_SIZE; s++) if (!coll.party[s].empty()) run.pl[run.plCount++] = buildPartyMon(coll.party[s]);
-  run.region = region; run.idx = idx; run.foeIdx = 0; run.plIdx = 0; run.active = true;
+  run.region = region; run.idx = idx; run.foeIdx = 0; run.plIdx = 0; run.active = true; run.wild = false;
 
   loadSprite(foePmd, g.team[0].dex, false);
   uint32_t seed = hwRandom() ^ (nowMs * 2654435761u);
@@ -587,7 +597,10 @@ const char* battleLastError() { return lastErr; }
 namespace {
 bt::MovesPage movesPage;
 bool movesOn = false;
+bool walkOn = false;                       // the WALK page (left of MOVES); movesPageActive() covers both
+bt::WalkPage walkPage;
 uint32_t movesRev = 0;
+uint32_t walkRev = 0;
 
 // make coll.party[0] mirror the live pet (keeping its move picks); false if there is nothing to edit
 bool movesTarget(Pet& pet, const bt::Species*& sp, uint8_t& lvl, const char*& name) {
@@ -602,28 +615,38 @@ bool movesTarget(Pet& pet, const bt::Species*& sp, uint8_t& lvl, const char*& na
 }  // namespace
 
 void movesPageSync(bool cardOpen) {
-  if (!cardOpen && movesOn) { movesOn = false; movesPage.reset(); }
+  if (!cardOpen && (movesOn || walkOn)) { movesOn = false; walkOn = false; movesPage.reset(); }
 }
-bool movesPageActive() { return movesOn; }
-uint32_t movesPageKey() { return movesPage.stateKey() ^ (movesRev << 12); }
+bool movesPageActive() { return movesOn || walkOn; }
+uint32_t movesPageKey() { return movesPage.stateKey() ^ (movesRev << 12) ^ (walkOn ? 0x20000000u : 0) ^ (walkRev << 4); }
 
 bool movesPageSwipe(int dir, int cardPage) {
+  if (walkOn) {
+    if (dir < 0) { walkOn = false; movesOn = true; movesPage.reset(); }    // swipe left = back to MOVES
+    return true;                                                           // nothing further to the right
+  }
   if (movesOn) {
     if (movesPage.swipe()) return true;      // inside the picker a swipe goes back to the 4 slots
     if (dir < 0) { movesOn = false; return true; }   // swipe left = back to the profile page
-    return true;                             // nothing further to the right
+    movesOn = false; walkOn = true;                   // swipe right = the WALK page
+    return true;
   }
   if (cardPage == 0 && dir > 0) { movesOn = true; movesPage.reset(); return true; }
   return false;
 }
 
+void walkPageRender(Arduino_GFX* g, Pet& pet);
+bool walkPageTap(Pet& pet, int x, int y);
+
 void movesPageRender(Arduino_GFX* g, Pet& pet) {
+  if (walkOn) { walkPageRender(g, pet); return; }
   const bt::Species* sp; uint8_t lvl; const char* name;
   if (!movesTarget(pet, sp, lvl, name)) { movesOn = false; return; }
   movesPage.draw(g, *sp, lvl, name, coll.party[0].moves);
 }
 
 bool movesPageTap(Pet& pet, int x, int y) {
+  if (walkOn) return walkPageTap(pet, x, y);
   const bt::Species* sp; uint8_t lvl; const char* name;
   if (!movesTarget(pet, sp, lvl, name)) { movesOn = false; return true; }
   bt::MovesPage::Result r = movesPage.tap(x, y, *sp, lvl, coll.party[0].moves);
@@ -778,4 +801,237 @@ void profileRender(Arduino_GFX* g, Pet& pet) {
   for (int i = 0; i < 8; i++) { const char* d = petMedalText ? petMedalText(i) : nullptr; v.petDesc[i] = (d && asciiOnly(d)) ? d : nullptr; }
   profPage.draw(g, v);
   if (profPage.looking()) itemFresh = 0;                // the player has seen them now
+}
+
+
+// =================================================================================================
+// WALK + TRAIN (Plus 1.1): the step counter, the WALK page, and the TRAIN menu with its minigames.
+// Everything that touches the motion sensor runs from loop() (walkTick), never from a draw: the 1.75C
+// draws minigames while a worker thread polls the touch chip on the same I2C bus.
+// =================================================================================================
+namespace {
+enum WalkMode : uint8_t { WM_STEPS, WM_SHAKE };
+motion::StepCounter stepper;
+motion::ShakeMeter shaker;
+WalkMode wmode = WM_STEPS;
+const uint32_t WALK_STILL_MS = 150;               // poll period while the device is lying still
+const uint32_t WALK_STILL_AFTER_MS = 12000;        // this long without motion = still
+const float WALK_WAKE_G = 0.04f;                  // change in the reading (g) beyond this counts as motion
+float lastX = 0, lastY = 0, lastZ = 1; bool haveLast = false;
+bool stillNow = false; uint32_t lastMotionMs = 0;
+inline bool stillMode() { return wmode == WM_STEPS && stillNow; }
+uint32_t wPoll = 0, lastWalkSave = 0;
+uint16_t swingsPending = 0, stepsUnsaved = 0;
+bt::Rng walkRng(12345);
+bool walkBooted = false;
+char findText[24] = "";            // last find, shown on the WALK page
+char findToast[40] = "";           // pending toast
+bool findToastPending = false;
+uint32_t lastStepMs = 0;
+
+uint32_t walkDay() { uint32_t e = rtcEpoch(); return e ? e / 86400u : 0; }
+
+void onSteps(Pet& pet, uint8_t n) {
+  ensureColl();
+  pk::WalkFind f[4];
+  int found = pk::walkAdd(coll, n, walkDay(), walkRng, f, 4);
+  pet.addSteps(n);
+  if (pk::walkWeekAdd(coll, n, walkDay())) {      // the weekly goal is reached: bond +10
+    pet.addGoalBond(pk::WEEKLY_GOAL_BOND);
+    snprintf(findToast, sizeof findToast, "Weekly goal! Bond +%d", pk::WEEKLY_GOAL_BOND);
+    findToastPending = true;
+    saveColl();
+    stepsUnsaved = 0; lastWalkSave = millis();
+  }
+  lastStepMs = millis();
+  stepsUnsaved = (uint16_t)(stepsUnsaved + n);
+  if (found > 0) {
+    const char* nm = bt::itemName(f[found - 1].item);
+    if (f[found - 1].qty > 1) snprintf(findText, sizeof findText, "%.14s x%d", nm, f[found - 1].qty);
+    else snprintf(findText, sizeof findText, "%.20s", nm);
+    snprintf(findToast, sizeof findToast, "Found %s!", findText);
+    findToastPending = true;
+    saveColl();                                   // the bag changed
+    stepsUnsaved = 0; lastWalkSave = millis();
+  } else if (stepsUnsaved >= 150 || (stepsUnsaved && millis() - lastWalkSave > 120000)) {
+    coll.saveWalk(store);                         // the counters, not the whole collection
+    stepsUnsaved = 0; lastWalkSave = millis();
+  }
+}
+}  // namespace
+
+void walkBegin() {
+  ensureColl();
+  walkRng = bt::Rng(hwRandom());
+  walkBooted = imuBegin();
+}
+
+void walkSetMode(int m) {
+  WalkMode nm = m == 1 ? WM_SHAKE : WM_STEPS;
+  if (nm == wmode) return;
+  wmode = nm;
+  shaker.reset(); stepper.reset(); swingsPending = 0; stillNow = false; lastMotionMs = millis();
+}
+uint16_t walkTakeSwings() { uint16_t s = swingsPending; swingsPending = 0; return s; }
+bool walkImu() { return imuPresent(); }
+
+void walkTick(Pet& pet) {
+  if (!imuPresent()) return;
+  uint32_t now = millis();
+  if (now - wPoll < (stillMode() ? WALK_STILL_MS : 20u)) return;   // 50 Hz while moving, ~7 Hz while still
+  if (wmode == WM_STEPS && (!coll.walk.enabled || pet.isEgg() || pet.sleeping || pet.ceremony || pet.awaitingStarter())) {
+    stepper.reset();                              // nothing to count: leave the bus alone
+    wPoll = now;
+    return;
+  }
+  wPoll = now;
+  float x, y, z;
+  if (!imuRead(x, y, z)) return;
+  if (wmode == WM_STEPS) {                        // battery: sample slowly until the device actually moves
+    float dev = sqrtf(x * x + y * y + z * z) - 1.0f; if (dev < 0) dev = -dev;
+    if (haveLast) {                               // slow polls miss the peak itself, so also look at how much the reading moved
+      float dx = x - lastX, dy = y - lastY, dz = z - lastZ, d = sqrtf(dx * dx + dy * dy + dz * dz);
+      if (d > dev) dev = d;
+    }
+    lastX = x; lastY = y; lastZ = z; haveLast = true;
+    if (dev > WALK_WAKE_G) {
+      if (stillNow) stepper.reset();              // start clean from the first bump
+      stillNow = false; lastMotionMs = now;
+    } else if (!stillNow && now - lastMotionMs > WALK_STILL_AFTER_MS) stillNow = true;
+    if (stillNow) return;                         // nothing to count yet
+  } else { stillNow = false; lastMotionMs = now; }
+  switch (wmode) {
+    case WM_SHAKE: swingsPending = (uint16_t)(swingsPending + shaker.feed(x, y, z, now)); break;
+    default: { uint8_t n = stepper.feed(x, y, z, now); if (n) onSteps(pet, n); }
+  }
+}
+
+uint32_t walkSleepCapMs() {                      // the CPU may nap this long between passes
+  if (!gPet || !imuPresent() || !coll.walk.enabled || gPet->sleeping || gPet->isEgg()) return 0xFFFFFFFFu;
+  return (wmode == WM_STEPS && stillNow) ? WALK_STILL_MS : 40;   // 25 Hz while moving, ~7 Hz while still
+}
+
+bool walkPollFind(char* text, int cap) {
+  if (!findToastPending) return false;
+  findToastPending = false;
+  snprintf(text, (size_t)cap, "%s", findToast);
+  return true;
+}
+
+void walkPageRender(Arduino_GFX* g, Pet& pet) {
+  ensureColl();
+  bt::WalkView v;
+  uint32_t d = walkDay();
+  v.today = (d && coll.walk.day == d) ? coll.walk.today : 0;
+  v.best = coll.walk.best; v.finds = coll.walk.finds; v.total = coll.walk.total; v.petSteps = pet.walkSteps;
+  v.bond = pet.totalBond(); v.careBond = pet.bond; v.goalBond = pet.goalBond;
+  v.weekSteps = coll.walk.weekSteps; v.weekGoal = pk::WEEKLY_GOAL_STEPS; v.weekDone = coll.walk.weekDone; v.enabled = coll.walk.enabled; v.hasImu = imuPresent();
+  v.walking = stepper.walking() && millis() - lastStepMs < 2500;
+  v.liveG = stepper.dyn(); v.bumps = stepper.bumps(); v.still = stillNow;
+  snprintf(v.lastFind, sizeof v.lastFind, "%s", findText);
+  walkPage.draw(g, v);
+}
+bool walkPageTap(Pet& pet, int x, int y) {
+  (void)pet;
+  bt::WalkPage::Result r = walkPage.tap(x, y);
+  if (r == bt::WalkPage::R_TOGGLE) { coll.walk.enabled = !coll.walk.enabled; coll.saveWalk(store); walkRev++; }
+  return r == bt::WalkPage::R_CLOSE;
+}
+
+// ---- TRAIN ----------------------------------------------------------------------------------------
+namespace {
+enum TrainState : uint8_t { TS_OFF, TS_MENU, TS_WHACK, TS_JUGGLE, TS_RESULT };
+TrainState tstate = TS_OFF;
+mg::WhackGame whack;
+mg::JuggleGame juggle;
+bool tDown = false, tWasDown = false, strengthAsked = false;
+int tX = 233, tY = 233;
+float juggleTarget = 233.f;
+uint16_t lastJuggleScore = 0;
+uint32_t resultAt = 0;
+char resScore[24], resGain[24], resRecord[24];
+bool resNewRecord = false;
+const char* resTitle = "";
+
+void trainFinish(Pet& pet, uint8_t kind, uint16_t score) {
+  ensureColl();
+  uint8_t gain = 0;
+  const char* title = "";
+  if (kind == 0) { gain = pet.trainSpeed(score);   title = "SPEED";   snprintf(resScore, sizeof resScore, "SCORE %u", score); snprintf(resGain, sizeof resGain, "+%u SPD", gain); }
+  if (kind == 1) { gain = pet.trainDefense(score); title = "DEFENSE"; snprintf(resScore, sizeof resScore, "SAVES %u", score); snprintf(resGain, sizeof resGain, "+%u DEF", gain); }
+  resTitle = title;
+  resNewRecord = score > coll.walk.hi[kind] && score > 0;
+  if (resNewRecord) coll.walk.hi[kind] = score;
+  snprintf(resRecord, sizeof resRecord, "BEST %u", coll.walk.hi[kind]);
+  if (resNewRecord) { sfxPlay(SFX_MEDAL); coll.saveWalk(store); } else sfxPlay(SFX_LEVEL);
+  walkSetMode(0);
+  tstate = TS_RESULT;
+  resultAt = millis();
+}
+}  // namespace
+
+bool trainActive() { return tstate != TS_OFF; }
+void trainOpen(Pet& pet) {
+  if (pet.isEgg() || pet.ceremony) return;
+  ensureColl();
+  tstate = TS_MENU; tDown = tWasDown = false;
+}
+void trainClose() { tstate = TS_OFF; walkSetMode(0); }
+bool trainTakeStrength() { bool s = strengthAsked; strengthAsked = false; return s; }
+
+void trainTouch(bool down, int x, int y) {
+  if (tstate == TS_OFF) return;
+  tDown = down; tX = x; tY = y;
+  bool press = down && !tWasDown;
+  tWasDown = down;
+  if (!press) return;
+  uint32_t now = millis();
+  switch (tstate) {
+    case TS_MENU: {
+      mg::Pick p = mg::trainMenuTap(x, y);
+      if (p == mg::PICK_BACK) { trainClose(); }
+      else if (p == mg::PICK_STRENGTH) { strengthAsked = true; trainClose(); }
+      else if (p == mg::PICK_SPEED) { whack.begin(now, hwRandom()); tstate = TS_WHACK; sfxPlay(SFX_TAP); }
+      else if (p == mg::PICK_DEFENSE) { juggle.begin(now, hwRandom()); lastJuggleScore = 0; juggleTarget = 233.f; tstate = TS_JUGGLE; sfxPlay(SFX_TAP); }
+      break;
+    }
+    case TS_WHACK:
+      if (whack.tap(now, x, y)) sfxPlay(SFX_PLAY);
+      break;
+    case TS_RESULT:
+      if (now - resultAt > 700) { tstate = TS_MENU; sfxPlay(SFX_TAP); }
+      break;
+    default: break;
+  }
+}
+
+static bool (*trainSprite)(int, int, int) = nullptr;
+void trainSetSprite(bool (*fn)(int, int, int)) { trainSprite = fn; }
+
+void trainRender(Arduino_GFX* g, Pet& pet) {
+  uint32_t now = millis();
+  switch (tstate) {
+    case TS_MENU: {
+      mg::TrainView v; v.spe = pet.trSpe; v.def = pet.trDef; v.atk = pet.trAtk; v.hasImu = imuPresent();
+      mg::drawTrainMenu(g, v);
+      break;
+    }
+    case TS_WHACK:
+      whack.update(now);
+      mg::drawWhack(g, whack, now, trainSprite);
+      if (whack.over()) trainFinish(pet, 0, whack.score());
+      break;
+    case TS_JUGGLE: {
+      if (tDown) juggleTarget = (float)tX;
+      juggle.update(now, juggleTarget);
+      if (juggle.score() != lastJuggleScore) { lastJuggleScore = juggle.score(); sfxPlay(SFX_TAP); }
+      mg::drawJuggle(g, juggle, now, imuPresent());
+      if (juggle.over()) trainFinish(pet, 1, juggle.score());
+      break;
+    }
+    case TS_RESULT:
+      mg::drawTrainResult(g, resTitle, resScore, resGain, resNewRecord, resRecord);
+      break;
+    default: break;
+  }
 }

@@ -70,6 +70,20 @@ class Collection {
     uint16_t wins = 0, losses = 0, catches = 0, shinies = 0, cycles = 0, goodBye = 0, badBye = 0;
     uint32_t ach = 0;
   } prof;
+  // walking (Plus 1.1): step counts and the walk finds; saved in "pk3_walk" (saveWalk() writes only that key, often)
+  struct Walk {
+    uint32_t total = 0;        // lifetime steps (all pets)
+    uint32_t day = 0;          // day number of 'today' (epoch / 86400), 0 = unknown
+    uint16_t today = 0;        // steps counted on that day
+    uint16_t best = 0;         // best day
+    uint16_t finds = 0;        // items found while walking
+    uint16_t sinceRoll = 0;    // steps since the last item roll
+    bool     enabled = true;   // the step counter is on
+    uint32_t weekId = 0;       // (day + 3) / 7: weeks start on Monday, 0 = unknown
+    uint32_t weekSteps = 0;    // steps counted this week
+    bool     weekDone = false; // this week's goal has been paid out
+    uint16_t hi[3] = {0, 0, 0};  // best scores: speed (moles), defense (saves), weight (seconds)
+  } walk;
   uint8_t  poolMask = 0x01;               // wild-encounter regions: bit0 Gen 1 .. bit4 Gen 5
   bool     activeDirty = false;   // party[0] changed: the glue must write it into the live Pet
 
@@ -105,6 +119,7 @@ class Collection {
 
   bool load(Store& s);                   // false = nothing stored yet (defaults kept)
   bool save(Store& s) const;
+  bool saveWalk(Store& s) const;         // just the walking counters (cheap, used while walking)
 };
 
 }  // namespace pk

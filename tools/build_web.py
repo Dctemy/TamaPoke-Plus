@@ -8,12 +8,10 @@ Inputs (all optional, whatever is missing is skipped and shows as "not built" on
   --build      the exported binaries: Arduino IDE 2 -> Sketch -> Export Compiled Binary
                (default build/esp32.esp32.esp32s3); the four parts are copied to web/firmware/
   --mons       folder with pNNN.bin / psNNN.bin (+ thumbs.bin)   default tools/sdcard/mons  (made by pack_pmd.py / pack_range.py)
-  --music      folder with battle.pcm / win.pcm                  default music/             (made by make_music.py)
   --out        default web/
   --firmware-only  copy only the firmware parts + manifest (the release workflow uses it)
-  --no-music   build without the music pack (public builds; the songs are Nintendo's, keep them local)
 
-Output: web/manifest.json, web/firmware/{bootloader,partitions,boot_app0,app}.bin, web/packs/index.json, web/packs/region0..4.pack, web/packs/music.pack
+Output: web/manifest.json, web/firmware/{bootloader,partitions,boot_app0,app}.bin, web/packs/index.json, web/packs/region0..4.pack
 A pack = "TPAK", u32 count, count x (u16 pathLen, path, u32 size), then the files back to back (little endian).
 """
 import argparse, json, os, re, shutil, struct
@@ -39,12 +37,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--build", default=os.path.join(ROOT, "build", "esp32.esp32.esp32s3"),
                     help="folder with the exported binaries (Arduino IDE: Sketch > Export Compiled Binary)")
-    ap.add_argument("--version", default="Plus 1.0")
+    ap.add_argument("--version", default="Plus 1.1")
     ap.add_argument("--mons", default=os.path.join(ROOT, "tools", "sdcard", "mons"))
-    ap.add_argument("--music", default=os.path.join(ROOT, "music"))
     ap.add_argument("--out", default=os.path.join(ROOT, "web"))
     ap.add_argument("--firmware-only", action="store_true", help="only copy the firmware parts + manifest (used by the release workflow, which has no Gen 2-5 sprites)")
-    ap.add_argument("--no-music", action="store_true", help="leave the music pack out (use this for a public build: the songs are not ours to publish)")
     a = ap.parse_args()
     os.makedirs(os.path.join(a.out, "packs"), exist_ok=True)
 
@@ -68,7 +64,7 @@ def main():
         print("firmware only: packs left untouched")
         return
 
-    index = {"version": a.version, "regions": [], "music": None}
+    index = {"version": a.version, "regions": []}
     have = {}
     if os.path.isdir(a.mons):
         for n in os.listdir(a.mons):
@@ -91,13 +87,9 @@ def main():
         index["regions"].append({"id": rid, "name": name, "first": lo, "last": hi, "files": len(ents), "file": file, "bytes": size})
         print("%-7s %4d files  %6.1f MB" % (name, len(ents), size / 1048576))
 
-    mus = [] if a.no_music else [(("/mons/" + n), os.path.join(a.music, n)) for n in ("battle.pcm", "win.pcm") if os.path.exists(os.path.join(a.music, n))]
-    if not mus and os.path.exists(os.path.join(a.out, "packs", "music.pack")):
-        os.remove(os.path.join(a.out, "packs", "music.pack"))
-    if mus:
-        size = write_pack(os.path.join(a.out, "packs", "music.pack"), mus)
-        index["music"] = {"file": "music.pack", "bytes": size}
-        print("music   %d files  %6.1f MB" % (len(mus), size / 1048576))
+    old = os.path.join(a.out, "packs", "music.pack")      # the music is synthesised in the firmware now
+    if os.path.exists(old):
+        os.remove(old)
     json.dump(index, open(os.path.join(a.out, "packs", "index.json"), "w"), indent=1)
     print("done ->", a.out)
 

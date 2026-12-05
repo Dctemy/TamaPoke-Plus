@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Host tests for the TamaPoke Plus game logic (battle engine, moves, party/box, gyms, loot, sound queue, profile).
+# Host tests for the TamaPoke Plus game logic (battle engine, moves, party/box, gyms, loot, sound queue, profile,
+# walking, minigames, motion sensing, music).
 # No board needed, only g++. The tests are written against fixed data, so they build from a scratch copy of the
 # sources WITHOUT the generated bdex.h / movedb.h (fallback ladders), and test_moves gets a tiny movedb.h fixture.
 # Usage: bash test/plus/run.sh
@@ -30,5 +31,10 @@ run sfx     "" $CORE
 run moves   "-I$HERE/fixture" $CORE
 run party   "" $S/party_store.cpp
 run profile "" $S/party_store.cpp $S/profile.cpp
+run walk    "" $CORE $S/walk.cpp
+run minigames "" $S/minigames.cpp
+run motion  ""
+run music   ""
+run intro   "-DBATTLE_PREVIEW -I$HERE/preview" $S/intro.cpp
 [ $fail = 0 ] && echo "ALL PLUS TESTS PASSED" || echo "SOME PLUS TESTS FAILED"
 exit $fail

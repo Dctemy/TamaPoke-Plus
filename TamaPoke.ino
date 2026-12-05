@@ -21,6 +21,8 @@
 #include "Arduino_GFX_Library.h"
 #include "pin_config.h"  // pines + capacidades de placa (pin_config.h / board.h); antes que el driver de tactil
 #include "battle_glue.h"
+#include "intro.h"
+#include "scenes.h"
 #if TOUCH_POLLING
 #include "TouchDrvGT911.hpp"
 #else
@@ -54,7 +56,7 @@
 
 // Version del firmware. Subir este numero en cada release (y manifest.json para
 // el instalador web). Se muestra en la pantalla de ajustes y por serie al arrancar.
-#define FW_VERSION "1.0"
+#define FW_VERSION "1.1"
 
 #if defined(BOARD_GUITION_4848S040)
 // ST7701S: la secuencia de init viaja por SPI de 3 hilos y los pixels por el
@@ -171,7 +173,7 @@ struct {
   float x = LCD_WIDTH / 2, targetX = LCD_WIDTH / 2;
 } beh;
 uint32_t walkLast = 0;  // instante del ultimo paso del paseo (0 = ninguno aun)
-#define PET_GROUND 304  // linea de suelo de la mascota
+#define PET_GROUND 338  // linea de suelo de la mascota
 PmdMon galleryPmd;  // sprite grande de la vista detalle de la galeria (PMD/TPK2, legal)
 
 // galeria pokedex
@@ -188,6 +190,7 @@ bool kbOpen = false;          // teclado para renombrar al bicho
 bool kbPlayer = false;        // el teclado edita el nombre del jugador (menu del reloj), no el del bicho
 uint32_t achToastUntil = 0;   // aviso de logro conseguido en la pantalla principal
 char achToast[24] = "";
+bool achToastRaw = false;      // el aviso es un texto completo (hallazgo al caminar), no un logro
 char nameBuf[12] = "";
 uint8_t nameLen = 0;
 uint8_t cardPage = 0;         // 0 perfil, 1 stats, 2 progreso (las medallas viven ahora en el menu del jugador)
@@ -198,6 +201,7 @@ int clockH = 12, clockM = 0;  // hora en edicion
 uint32_t bathUntil = 0;
 bool bathPending = false;
 struct { int16_t x, y; uint8_t r, ph; } bubbles[14];
+uint8_t userBg = 0;           // fondo elegido por el jugador: 0 = segun el tipo, 1..12 = escena fija
 uint32_t feedMenuUntil = 0;   // selector de comida abierto hasta este millis
 
 // minijuego "toques": mantener la pokeball en el aire
@@ -230,7 +234,7 @@ int flashIdxForDex(int16_t dex) {
 // desplazamiento horizontal de la UI respecto al diseno original de 466 px (centro 233):
 // 0 en Waveshare, 7 en 480x480. Se suma a toda x literal de cajas, botones y zonas tactiles
 #define UI_DX (CX - 233)
-#define PET_CY 202  // centro vertical del sprite
+#define PET_CY 236  // centro vertical del sprite
 
 static const uint16_t INK_K = 0x18C4;  // spriteColor('k')
 
@@ -241,10 +245,10 @@ struct Btn {
   const char *const *icon;
 };
 Btn buttons[4] = {
-  { 140 + UI_DX, 390, SPR_ICON_FOOD },   // comer
-  { 202 + UI_DX, 404, SPR_ICON_PLAY },   // jugar
-  { 264 + UI_DX, 404, SPR_ICON_LIGHT },  // luz
-  { 326 + UI_DX, 390, SPR_ICON_CLEAN },  // bano
+  { 140 + UI_DX, 396, SPR_ICON_FOOD },   // comer
+  { 202 + UI_DX, 418, SPR_ICON_PLAY },   // jugar
+  { 264 + UI_DX, 418, SPR_ICON_LIGHT },  // luz
+  { 326 + UI_DX, 396, SPR_ICON_CLEAN },  // bano
 };
 #define BTN_HALF 26  // boton de 52x52
 #define BTN_HIT 36   // radio tactil (un poco mas generoso)
@@ -258,6 +262,8 @@ static const uint16_t STARS[][2] = { {120,140},{330,120},{370,210},{95,230},{280
 bool wasPressed = false;
 // eleccion de inicial (primera partida): Bulbasaur / Charmander / Squirtle, 3 filas
 static const int16_t STARTER_DEX[3] = { 1, 4, 7 };
+static intro::Intro introUi;        // primera partida: el Profesor Tamapoke, el nombre y los tres inicial
+static bool introRunning = false;
 #define STARTER_ROW_Y 110
 #define STARTER_ROW_H 70
 #define STARTER_ROW_GAP 8
@@ -305,6 +311,7 @@ uint32_t confirmUntil = 0;  // dialogo "soltar?" activo hasta este millis
 uint8_t choiceKind = 0;     // dialogo de decision: 0 ninguno, 1 evolucion, 2 despedida
 uint32_t choiceUntil = 0;   // se cierra solo a este millis
 int16_t tX0, tY0, tXl, tYl; // gesto en curso (inicio y ultima posicion)
+int32_t tSumX, tSumY; int tCnt = 1;  // suma de las lecturas del gesto (el toque se resuelve en su media)
 uint32_t tStart = 0;
 bool holdFired = false;
 
@@ -453,6 +460,7 @@ void updateScreenLock(uint32_t now) {
 #endif
 }
 
+static bool trainThumb(int dex, int cx, int cy);   // defined below, next to introThumb
 void setup() {
 #if defined(BOARD_SPOTPEAR_BALL128)
   // Hold the power latch first: on battery the board switches off without it.
@@ -498,6 +506,8 @@ void setup() {
     Preferences p;
     p.begin("tamapoke", true);
     userDim = p.getUChar("bri", 0) % BRIGHT_LEVELS;
+    userBg = p.getUChar("bg", 0);
+    if (userBg > scn::COUNT) userBg = 0;
     p.end();
   }
   displaySetBrightness(180);
@@ -570,6 +580,8 @@ void setup() {
 
   audioBegin();  // ES8311 + I2S + amplificador (suena un jingle de arranque)
   profileSetMedalText([](int i) -> const char * { return medalDesc(i); });  // textos propios de las 8 medallas del bicho
+  trainSetSprite(trainThumb);
+  walkBegin();   // sensor de movimiento (QMI8658): pasos, sacudida y inclinacion
 
 #if BOARD_AMOLED_175C
   pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
@@ -613,10 +625,27 @@ void loop() {
   audioSetSleeping(pet.sleeping);
 
   petLifecycleTick(pet);   // despedida -> caja, contadores de ciclo, logros
-  if (!gameOpen && !galleryOpen && !kbOpen && !sackOpen && !battleOpen && !clockOpen && !cardOpen && !pet.ceremony &&
+  // movimiento: pasos (y bonus de vinculo / objetos), sacudida para el saco, inclinacion para los minijuegos.
+  // Solo aqui, en el loop: nunca mientras se dibuja (el worker del tactil usa el mismo bus I2C).
+  if (sackOpen) walkSetMode(sackOverUntil ? 0 : 1); else if (!trainActive()) walkSetMode(0);
+  walkTick(pet);
+  introTick();
+  if (sackOpen && !sackOverUntil && timeLeft(sackUntil)) {
+    uint16_t sw = walkTakeSwings();
+    if (sw) { sackHits += sw; sackShake = 16; }       // cada vaiven fuerte cuenta como un golpe
+  }
+  {
+    char ft[40];
+    if (walkPollFind(ft, sizeof ft) && !trainActive() && (int32_t)(now - achToastUntil) >= 0) {
+      snprintf(achToast, sizeof achToast, "%s", ft);   // "Found Potion x2!": el aviso de logros, sin el prefijo MEDAL
+      achToastRaw = true; achToastUntil = now + 3000; sfxPlay(SFX_LEVEL);
+    }
+  }
+  if (!trainActive() && trainTakeStrength()) startSack();      // STRENGTH elegido en el menu de entreno
+  if (!gameOpen && !galleryOpen && !kbOpen && !sackOpen && !battleOpen && !trainActive() && !clockOpen && !cardOpen && !pet.ceremony &&
       (int32_t)(now - achToastUntil) >= 0) {
     int a = profilePoll(achToast, sizeof achToast);
-    if (a >= 0) { achToastUntil = now + 3500; sfxPlay(SFX_MEDAL); }
+    if (a >= 0) { achToastRaw = false; achToastUntil = now + 3500; sfxPlay(SFX_MEDAL); }
   }
 
   // avisa con un sonido cuando el bicho pasa a estar listo para evolucionar
@@ -730,7 +759,7 @@ PowerCtx powerCtx(uint32_t now) {
   c.screenOff = c.screenOff || screenLock.blank(now);
 #endif
   c.sleeping = pet.sleeping;
-  c.gameOpen = gameOpen || sackOpen || battleOpen;
+  c.gameOpen = gameOpen || sackOpen || battleOpen || trainActive();
   c.usb = usbPresent();
   c.charging = batCharging();
   c.batPct = batPercent();
@@ -795,6 +824,7 @@ void idleWait(PowerCtx c) {
         (!locked && digitalRead(BOOT_BUTTON_PIN) == LOW)) { delay(1); return; }
 #endif
     uint32_t ms = POWER_SLEEP_MS;
+    { uint32_t cap = walkSleepCapMs(); if (cap < ms) ms = cap; }   // contar pasos pide despertar ~25 veces por segundo
     uint32_t iv = frameIntervalMs(c);
     if (iv) {
       uint32_t due = lastRender + iv - millis();
@@ -949,7 +979,7 @@ void handleSerial() {
 // ---------- entrada tactil ----------
 
 bool inPetZone(int16_t x, int16_t y) {
-  return x > 110 + UI_DX && x < 356 + UI_DX && y > 95 && y < 310;
+  return x > 110 + UI_DX && x < 356 + UI_DX && y > 95 && y < 346;
 }
 
 #if BOARD_AMOLED_175C
@@ -1095,6 +1125,13 @@ void handleTouch() {
   }
 #endif
 
+  if (trainActive()) {            // menu de entreno y minijuegos: reciben el toque en cuanto se pulsa
+    if (pressed && !wasPressed) wakeUI();
+    trainTouch(pressed, x, y);
+    wasPressed = pressed;
+    return;
+  }
+
 #if !BOARD_AMOLED_175C
   // Original board: retain its existing touch/exit policy.
   if (sackOpen) {
@@ -1111,6 +1148,7 @@ void handleTouch() {
   if (pressed && !wasPressed) {  // empieza el gesto
     tX0 = tXl = x;
     tY0 = tYl = y;
+    tSumX = x; tSumY = y; tCnt = 1;
     tStart = millis();
     holdFired = false;
     swallowGesture = (dimStage > 0) || screenOff;  // si estaba a oscuras, solo despierta
@@ -1119,8 +1157,9 @@ void handleTouch() {
   } else if (pressed) {  // sigue apoyado
     tXl = x;
     tYl = y;
+    if (tCnt < 200) { tSumX += x; tSumY += y; tCnt++; }
     // pulsacion larga sin moverse sobre el bicho -> dialogo de soltar
-    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !kbOpen && !clockOpen && !battleOpen && millis() - tStart > 3000 &&
+    if (!holdFired && !swallowGesture && !galleryOpen && !cardOpen && !kbOpen && !clockOpen && !battleOpen && !trainActive() && millis() - tStart > 3000 &&
         abs(tXl - tX0) < 30 && abs(tYl - tY0) < 30 && inPetZone(tX0, tY0) &&
         !pet.isEgg() && !confirmUntil && !pet.ceremony) {
       confirmUntil = millis() + 10000;
@@ -1133,7 +1172,7 @@ void handleTouch() {
     if (!holdFired && !swallowGesture) {
       if (abs(dx) > 80 && abs(dy) < 70 && dt < 800) onSwipe(dx > 0 ? 1 : -1);
       else if (abs(dy) > 80 && abs(dx) < 70 && dt < 800) onSwipeV(dy > 0 ? 1 : -1);
-      else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tX0, tY0);
+      else if (dt < 1500 && abs(dx) < 40 && abs(dy) < 40) onTap(tSumX / tCnt, tSumY / tCnt);  // la media de todas las lecturas: la primera suele ser imprecisa
     }
   }
   wasPressed = pressed;
@@ -1145,7 +1184,7 @@ void openPlayerKeyboard();
 
 void onSwipeV(int dir) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
-  if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || pet.ceremony) return;
+  if (gameOpen || galleryOpen || kbOpen || sackOpen || battleOpen || trainActive() || pet.ceremony) return;
   if (clockOpen) { clockOpen = false; return; }
   if (cardOpen) {
     if (dir < 0) cardOpen = false;  // arriba cierra la ficha
@@ -1164,6 +1203,7 @@ void onSwipeV(int dir) {
 void onSwipe(int dir) {
   if (pet.awaitingStarter()) return;  // bloqueado durante la eleccion de inicial
   if (battleOpen) { battleSwipe(dir); return; }
+  if (trainActive()) return;
   if (clockOpen && !kbOpen) { profileSwipe(dir); return; }   // reloj: izquierda abre la pagina del jugador
   if (gameOpen || kbOpen || clockOpen) return;
   if (cardOpen) {  // dentro de la ficha: cambiar entre las 4 paginas
@@ -1218,16 +1258,11 @@ void onSwipe(int dir) {
 void onTap(int16_t x, int16_t y) {
   // Serial.printf("TOUCH %d %d\n", x, y);  // diagnostico (silenciado: satura el log)
   if (battleOpen) { battleTap(x, y); return; }
+  if (trainActive()) return;     // el entreno lee el toque al pulsar (trainTouch), no al soltar
 
-  if (pet.awaitingStarter()) {  // primera partida: elegir inicial
-    for (int i = 0; i < 3; i++) {
-      int ry = STARTER_ROW_Y + i * (STARTER_ROW_H + STARTER_ROW_GAP);
-      if (x >= 70 + UI_DX && x <= 396 + UI_DX && y >= ry && y <= ry + STARTER_ROW_H) {
-        pet.chooseStarter(STARTER_DEX[i]);
-        sfxPlay(SFX_TAP);
-        break;
-      }
-    }
+  if (pet.awaitingStarter()) {  // primera partida: la intro (el teclado del nombre tambien sale de ella)
+    if (kbOpen) { keyboardTap(x, y); return; }
+    if (introRunning) introUi.tap(millis(), x, y);
     return;
   }
   if (galleryOpen) {
@@ -1250,12 +1285,7 @@ void onTap(int16_t x, int16_t y) {
   if (cardOpen) {
     if (movesPageActive()) { if (movesPageTap(pet, x, y)) cardOpen = false; return; }
     if (cardPage == 0 && y < 84) openKeyboard();  // tocar el nombre = renombrar
-    else if (cardPage == 1 && y >= 300 && y <= 340 && x >= 96 + UI_DX && x <= 370 + UI_DX) {
-  cardOpen = false;            // boton ENTRENAR FUERZA
-  startSack();
-} else {
-  cardOpen = false;
-}
+    else cardOpen = false;     // (el entrenamiento se abre con el boton de la pokeball de la pantalla principal)
     return;
   }
   if (gameOpen) {
@@ -1317,7 +1347,7 @@ void onTap(int16_t x, int16_t y) {
       if (i == 0) {
         if (!pet.sleeping) feedMenuUntil = millis() + 6000;
       } else if (i == 1) {
-        startGame();
+        if (!pet.isEgg() && !pet.sleeping && !pet.ceremony) trainOpen(pet);   // pokeball: menu de entrenamiento
       } else if (i == 2) {
         pet.toggleLight();
       } else {
@@ -1458,6 +1488,56 @@ static inline void fillBackdrop(uint16_t colour) {
 #else
   gfx->fillRect(0, 0, LCD_WIDTH, LCD_HEIGHT, colour);
 #endif
+}
+
+// miniatura de un inicial centrada en (cx, cy) para la intro
+static bool trainThumb(int dex, int cx, int cy) {
+  const uint8_t *th = thumbs.get(dex);
+  if (!th) return false;
+  drawThumb(th, cx - 40, cy - 40, 3, false);
+  return true;
+}
+
+static void introThumb(int dex, int cx, int cy) {
+  const uint8_t *th = thumbs.get(dex);
+  if (th) drawThumb(th, cx - 40, cy - 40, 3, false);
+}
+
+void introBegin() {
+  const char *names[3];
+  for (int i = 0; i < 3; i++) names[i] = dexName(STARTER_DEX[i]);
+  introUi.begin(millis(), STARTER_DEX, names);
+  introRunning = true;
+  musicPlay(MUS_INTRO, true);
+}
+
+void renderIntro() {
+  if (!introRunning) introBegin();
+  introUi.draw(gfx, millis(), introThumb);
+  flushUI();
+}
+
+// una vez por pasada del loop: pide el nombre al teclado, suena y cierra la intro eligiendo el inicial
+void introTick() {
+  if (!pet.awaitingStarter() || !introRunning) return;
+  if (introUi.wantsName() && !kbOpen) {
+    openPlayerKeyboard();
+    nameBuf[0] = 0; nameLen = 0;           // empieza vacio: nadie quiere llamarse TRAINER
+    introUi.nameAsked();
+  } else if (introUi.waitingName() && !kbOpen) {
+    introUi.nameDone(millis(), profileName());
+  }
+  switch (introUi.takeCue()) {
+    case intro::Intro::CUE_TAP: sfxPlay(SFX_TAP); break;
+    case intro::Intro::CUE_PICK: sfxPlay(SFX_PLAY); break;
+    case intro::Intro::CUE_CONFIRM: sfxPlay(SFX_HATCH); break;
+    default: break;
+  }
+  if (introUi.done()) {
+    musicStop();
+    introRunning = false;
+    pet.chooseStarter((int16_t)introUi.chosenDex());
+  }
 }
 
 void renderStarterSelect() {
@@ -1611,8 +1691,8 @@ void printT(const char *s) {
 static bool staticScreen() {
   movesPageSync(cardOpen);
   profileSync(clockOpen);
-  if (pet.awaitingStarter()) return true;
-  if (galleryOpen || gameOpen || sackOpen) return false;  // la galeria gestiona su propio repintado
+  if (pet.awaitingStarter()) return kbOpen;     // la intro se anima; solo el teclado es estatico
+  if (galleryOpen || gameOpen || sackOpen || trainActive()) return false;  // la galeria gestiona su propio repintado
   if (kbOpen || clockOpen) return true;
   return cardOpen && (cardPage != 0 || movesPageActive());
 }
@@ -1665,8 +1745,9 @@ bool render() {
   } else {
     screenKeyValid = false;
   }
-  if (pet.awaitingStarter()) {  // primera partida: elegir inicial (prioridad total)
-    renderStarterSelect();
+  if (pet.awaitingStarter()) {  // primera partida: intro con el profesor (prioridad total)
+    if (kbOpen) { renderKeyboard(); return true; }
+    renderIntro();
     return true;
   }
   if (galleryOpen) {
@@ -1684,6 +1765,7 @@ bool render() {
     renderSack();
     return true;
   }
+  if (trainActive()) { trainRender(gfx, pet); flushUI(); return true; }
   if (kbOpen) {
     renderKeyboard();
     return true;
@@ -1701,7 +1783,8 @@ bool render() {
   gNight = pet.sleeping || h < 6 || h >= 20;
   // drawScene cubre la pantalla completa (LCD_WIDTH x LCD_HEIGHT): sin fillScreen(NEGRO) previo para
   // que un flush DMA solapado nunca capture negro a medias (anti-parpadeo)
-  drawScene(pet.isEgg() ? 0 : DEX_TBL[pet.speciesId].biome, millis(), gNight);
+  if (userBg) scn::drawScene(gfx, userBg - 1, millis(), gNight);
+  else scn::draw(gfx, pet.isEgg() ? 0 : DEX_TBL[pet.speciesId].type, millis(), gNight);
 
   if (pet.ceremony) {
     const DexEntry &d = DEX_TBL[pet.speciesId];
@@ -1726,15 +1809,15 @@ bool render() {
       const char *rar = (pet.eggRarity() == R_LEGENDARIO) ? T(S_EGG_LEGEND) : T(S_EGG_RARE);
       gfx->setTextColor(pet.eggRarity() == R_LEGENDARIO ? UI_BAR_WARN : 0x4C98);
       setSize(2);
-      setCur(centerX(rar, 2), 316);
+      setCur(centerX(rar, 2), 340);
       printT(rar);
     }
     char reg[24];
     snprintf(reg, sizeof(reg), T(S_POKEDEX_FMT), pet.registeredCount());
-    gfx->fillRect(0, 312, LCD_WIDTH, LCD_HEIGHT - 312, gNight ? UI_BG_NIGHT : UI_BG_DAY);
+    gfx->fillRect(0, 372, LCD_WIDTH, LCD_HEIGHT - 372, gNight ? UI_BG_NIGHT : UI_BG_DAY);
     gfx->setTextColor(inkColor());
     setSize(2);
-    setCur(centerX(reg, 2), 348);
+    setCur(centerX(reg, 2), 394);
     printT(reg);
   } else {
     const DexEntry &d = DEX_TBL[pet.speciesId];
@@ -1748,7 +1831,7 @@ bool render() {
     drawBath();
     drawPoops();
     // panel inferior: base limpia para barras y botones sobre el paisaje
-    gfx->fillRect(0, 312, LCD_WIDTH, LCD_HEIGHT - 312, gNight ? UI_BG_NIGHT : UI_BG_DAY);
+    gfx->fillRect(0, 372, LCD_WIDTH, LCD_HEIGHT - 372, gNight ? UI_BG_NIGHT : UI_BG_DAY);
     drawBars();
     drawButtons();
     drawCelebration();
@@ -2226,6 +2309,10 @@ void drawClockBtn(int x, int y, const char *l) {
 }
 
 // pildoras de idioma centradas en y; rellena la activa
+#define BG_PILL_Y 334
+#define BG_PILL_H 28
+#define BG_PILL_X (133 + UI_DX)
+#define BG_PILL_W 200
 #define LANG_PILL_Y 296
 #define LANG_PILL_H 30
 #define LANG_PILL_X (336 + UI_DX)          // pildora de idioma (cicla LANG_COUNT al tocar)
@@ -2305,6 +2392,16 @@ void renderClock() {
     drawLevelBars(BRI_PILL_X + 52, BRIGHT_LEVELS - userDim);
   }
 
+  // fondo de la pantalla principal: AUTO (segun el tipo) o una escena fija
+  gfx->fillRoundRect(BG_PILL_X, BG_PILL_Y, BG_PILL_W, BG_PILL_H, 8, UI_WHITE);
+  gfx->drawRoundRect(BG_PILL_X, BG_PILL_Y, BG_PILL_W, BG_PILL_H, 8, UI_INK);
+  char bp[28];
+  snprintf(bp, sizeof(bp), "BG: %s >", userBg ? scn::name(userBg - 1) : "AUTO");
+  gfx->setTextColor(UI_INK);
+  setSize(2);
+  setCur(BG_PILL_X + (BG_PILL_W - textW(bp, 2)) / 2, BG_PILL_Y + 8);
+  printT(bp);
+
   // selector de idioma: una pildora que cicla los 6 idiomas al tocar
   gfx->fillRoundRect(LANG_PILL_X, LANG_PILL_Y, LANG_PILL_W, LANG_PILL_H, 8, UI_WHITE);
   gfx->drawRoundRect(LANG_PILL_X, LANG_PILL_Y, LANG_PILL_W, LANG_PILL_H, 8, UI_INK);
@@ -2315,22 +2412,22 @@ void renderClock() {
   setCur(LANG_PILL_X + (LANG_PILL_W - textW(lp, 2)) / 2, LANG_PILL_Y + 8);
   printT(lp);
 
-  gfx->fillRoundRect(133 + UI_DX, 340, 200, 48, 14, UI_BAR_OK);
+  gfx->fillRoundRect(133 + UI_DX, 370, 200, 42, 14, UI_BAR_OK);
   gfx->setTextColor(UI_BG_DAY);
   setSize(3);
-  setCur(CX - 18, 352);
+  setCur(CX - 18, 380);
   printT("OK");
 
   gfx->setTextColor(UI_TRACK);
   setSize(2);
-  setCur(centerX(T(S_CLOCK_CANCEL), 2), 410);
+  setCur(centerX(T(S_CLOCK_CANCEL), 2), 424);
   printT(T(S_CLOCK_CANCEL));
 
   // version del firmware (discreta, abajo del todo)
   char ver[20];
   snprintf(ver, sizeof(ver), "TamaPoke Plus v%s", FW_VERSION);
   setSize(1);
-  setCur(centerX(ver, 1), 436);
+  setCur(centerX(ver, 1), 448);
   printT(ver);
   flushUI();
 }
@@ -2342,6 +2439,15 @@ void clockTap(int16_t x, int16_t y) {
     else if (x >= 170 + UI_DX && x < 228 + UI_DX) clockH = (clockH + 1) % 24;
     else if (x >= 252 + UI_DX && x < 310 + UI_DX) clockM = (clockM + 59) % 60;
     else if (x >= 318 + UI_DX && x < 376 + UI_DX) clockM = (clockM + 1) % 60;
+    return;
+  }
+  if (y >= BG_PILL_Y - 6 && y <= BG_PILL_Y + BG_PILL_H + 6 && x >= BG_PILL_X - 12 && x < BG_PILL_X + BG_PILL_W + 12) {
+    userBg = (userBg + 1) % (scn::COUNT + 1);   // AUTO, y luego las 12 escenas
+    Preferences p;
+    p.begin("tamapoke", false);
+    p.putUChar("bg", userBg);
+    p.end();
+    sfxPlay(SFX_TAP);
     return;
   }
   if (y >= LANG_PILL_Y && y <= LANG_PILL_Y + LANG_PILL_H) {
@@ -2373,14 +2479,14 @@ void clockTap(int16_t x, int16_t y) {
       return;
     }
   }
-  if (y >= 340 && y <= 388 && x >= 133 + UI_DX && x <= 333 + UI_DX) { applyClock(); return; }
+  if (y >= 370 && y <= 412 && x >= 133 + UI_DX && x <= 333 + UI_DX) { applyClock(); return; }
 }
 
 // aviso de logro (medalla nueva) abajo en la pantalla principal
 void drawAchToast() {
   if (!achToastUntil || (int32_t)(millis() - achToastUntil) >= 0) return;
   char b[40];
-  snprintf(b, sizeof(b), "MEDAL: %s", achToast);
+  snprintf(b, sizeof(b), achToastRaw ? "%s" : "MEDAL: %s", achToast);
   int w = (int)strlen(b) * 12 + 28;
   gfx->fillRoundRect(CX - w / 2, 76, w, 36, 12, UI_INK);
   gfx->setTextColor(UI_BG_DAY);
@@ -2483,7 +2589,7 @@ void renderCardProfile() {
   setCur(sx + 24, sy + 2);
   printT(rl);
 
-  drawCardStat(258, T(S_VIN), pet.bond, 100, C565(0xd4, 0x52, 0x7e));
+  drawCardStat(258, T(S_VIN), pet.totalBond(), 100, C565(0xd4, 0x52, 0x7e));
 
   const char *berry = !pet.berryKnown ? T(S_BERRY_UNK)
                       : pet.lovesBerry(0) ? T(S_BERRY_RED)
@@ -2502,7 +2608,7 @@ void renderCardProfile() {
   printT(T(S_RENAME_HINT));
 }
 
-// pagina 1: combate (4 barras + boton de entrenar)
+// pagina 1: combate (4 barras)
 void renderCardStats() {
   gfx->setTextColor(UI_INK);
   setSize(3);
@@ -2514,12 +2620,6 @@ void renderCardStats() {
   drawCardStat(202, T(S_STAT_SPE), pet.speStat(), 260, UI_BAR_WARN);
   drawCardStat(244, T(S_STAT_WGT), pet.weight, 100, 0xB3C8);
 
-    // boton: saco de entrenamiento de fuerza
-gfx->fillRoundRect(96 + UI_DX, 300, 274, 40, 12, UI_BAR_BAD);
-gfx->setTextColor(UI_BG_DAY);
-setSize(2);
-setCur(centerX(T(S_TRAIN_STR), 2), 311);
-printT(T(S_TRAIN_STR));
 }
 
 // pagina 3: progreso (nivel, evolucion, descuidos) — saca a la luz mecanicas
@@ -2590,10 +2690,10 @@ void renderCard() {
   else if (cardPage == 1) renderCardStats();
   else renderCardProgress();
 
-  // indicador de 4 paginas (la primera, a la izquierda del perfil, es la de movimientos) + ayuda
-  for (int i = 0; i < 4; i++) {
-    if (i == cardPage + 1) gfx->fillCircle(194 + UI_DX + i * 26, 374, 5, UI_INK);
-    else gfx->drawCircle(194 + UI_DX + i * 26, 374, 4, UI_INK);
+  // indicador de 5 paginas (a la izquierda del perfil: movimientos y, mas alla, caminar) + ayuda
+  for (int i = 0; i < 5; i++) {
+    if (i == cardPage + 2) gfx->fillCircle(181 + UI_DX + i * 26, 374, 5, UI_INK);
+    else gfx->drawCircle(181 + UI_DX + i * 26, 374, 4, UI_INK);
   }
   gfx->setTextColor(UI_TRACK);
   setSize(2);
@@ -2932,16 +3032,23 @@ void drawBattery() {
   }
 }
 
+// texto centrado con un contorno finisimo de 1 px para que se lea sobre cualquier fondo
+static void printOutlined(const char *t, int size, int y, uint16_t colr) {
+  setSize(size);
+  int x = centerX(t, size);
+  gfx->setTextColor(gNight ? C565(0x10, 0x14, 0x28) : UI_WHITE);
+  for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+      if (dx || dy) { setCur(x + dx, y + dy); printT(t); }
+  gfx->setTextColor(colr);
+  setCur(x, y);
+  printT(t);
+}
+
 void drawHeader(const char *name, uint16_t nameColor, const char *msg) {
   drawBattery();
-  gfx->setTextColor(nameColor);
-  setSize(3);
-  setCur(centerX(name, 3), 52);
-  printT(name);
-  gfx->setTextColor(inkColor());
-  setSize(2);
-  setCur(centerX(msg, 2), 90);
-  printT(msg);
+  printOutlined(name, 3, 52, nameColor);
+  printOutlined(msg, 2, 90, inkColor());
 }
 
 // animacion de la ceremonia (10s): despedida = reverencia con corazones y se
@@ -3253,10 +3360,30 @@ uint8_t pmdFrameAt(const PmdAct &a, uint32_t t, bool loop) {
 
 // dibuja una accion anclada por la base (centro-x, suelo) y devuelve su escala
 // dibuja una accion de un PmdMon concreto (m); drawPmdAct usa el global pmd
+// Zoom from the size of the visible body (the opaque pixels of the idle frames), not of the canvas: sprites
+// drawn on a big transparent canvas (Aerodactyl, ...) used to come out tiny next to the others.
+static uint8_t pmdFitScale(const PmdMon &m) {
+  const PmdAct &a = m.acts[PMD_IDLE];
+  if (!a.frames || !a.w || !a.h) return 5;
+  int x0 = a.w, x1 = -1, y0 = a.h, y1 = -1;
+  for (uint8_t f = 0; f < a.frames; f++) {
+    const uint8_t *fr = a.data + (uint32_t)f * a.w * a.h;
+    for (int r = 0; r < a.h; r++)
+      for (int c = 0; c < a.w; c++)
+        if (fr[r * a.w + c] != 0xFF) { if (c < x0) x0 = c; if (c > x1) x1 = c; if (r < y0) y0 = r; if (r > y1) y1 = r; }
+  }
+  if (x1 < 0) return 5;
+  int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+  int s = 170 / bh, sw = 250 / bw;
+  if (sw < s) s = sw;
+  return (uint8_t)(s < 2 ? 2 : (s > 8 ? 8 : s));
+}
+
 void drawPmdActM(PmdMon &m, uint8_t actId, int cx, int groundY, uint32_t t, bool loop, bool sil, uint8_t maxS) {
   const PmdAct &a = m.acts[actId];
   if (!a.frames) return;
-  uint8_t sBase = m.acts[PMD_IDLE].h ? 170 / m.acts[PMD_IDLE].h : 5;
+  if (!m.fitS) m.fitS = pmdFitScale(m);
+  uint8_t sBase = m.fitS;
   if (sBase < 2) sBase = 2;
   if (sBase > maxS) sBase = maxS;
   uint8_t s = sBase;
@@ -3354,7 +3481,7 @@ void drawPetPMD() {
     if (!pmd.has(act)) act = PMD_IDLE;
   }
 
-  drawPmdAct(act, (int)beh.x, PET_GROUND, now - beh.t0, loop || act == PMD_IDLE, false, 5);
+  drawPmdAct(act, (int)beh.x, PET_GROUND, now - beh.t0, loop || act == PMD_IDLE, false, 6);
 
   if (pet.showHeart()) drawMap(SPR_HEART, 32, (int)beh.x + 50, PET_GROUND - 190, 2, false);
 }
@@ -3407,15 +3534,45 @@ void overlayMouth(const Species &sp, int x, int y, int s, bool open) {
 
 void drawPoops() {
   for (int i = 0; i < pet.poops; i++) {
-    drawMap(SPR_POOP, 32, 36 + i * 46, 244, 2, false);
+    drawMap(SPR_POOP, 32, 36 + i * 46, 274, 2, false);
   }
 }
 
+// una silueta de un solo color (iconos de las barras)
+static void drawIconSil(const char *const *map, int x, int y, int sc, uint16_t colr) {
+  for (int r = 0; r < 16; r++)
+    for (int c = 0; c < 16; c++)
+      if (map[r][c] != '.') gfx->fillRect(x + c * sc, y + r * sc, sc, sc, colr);
+}
+
+// barra de necesidad como arco fino pegado al borde (estilo de la barra de PS del combate)
+static void drawNeedArc(int a0, int a1, int iconA, uint8_t val, const char *const *icon) {
+  const int R_ = 214, TH = 11;
+  uint16_t fill = (val >= 50) ? C565(112, 168, 122) : (val >= 25) ? C565(212, 160, 84) : C565(196, 92, 84);
+  uint16_t track = gNight ? C565(0x2c, 0x30, 0x40) : C565(0x5c, 0x60, 0x70);
+  int steps = (int)(fabsf((float)(a1 - a0)) / 1.5f);
+  uint16_t edge = gNight ? C565(0x10, 0x14, 0x28) : UI_WHITE;   // contorno de 1 px
+  for (int i = 0; i <= steps; i++) {
+    float t = (float)i / steps, a = (a0 + (a1 - a0) * t) * 3.14159265f / 180.0f;
+    gfx->fillCircle(CX + (int)lroundf(R_ * cosf(a)), CY + (int)lroundf(R_ * sinf(a)), TH / 2 + 1, edge);
+  }
+  for (int i = 0; i <= steps; i++) {
+    float t = (float)i / steps, a = (a0 + (a1 - a0) * t) * 3.14159265f / 180.0f;
+    gfx->fillCircle(CX + (int)lroundf(R_ * cosf(a)), CY + (int)lroundf(R_ * sinf(a)), TH / 2, t <= val / 100.0f ? fill : track);
+  }
+  float ia = iconA * 3.14159265f / 180.0f;
+  int ix = CX + (int)lroundf(R_ * cosf(ia)) - 16, iy = CY + (int)lroundf(R_ * sinf(ia)) - 16;
+  for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+      if (dx || dy) drawIconSil(icon, ix + dx, iy + dy, 2, edge);
+  drawIconSil(icon, ix, iy, 2, gNight ? C565(0xa8, 0xae, 0xc8) : C565(70, 70, 84));
+}
+
 void drawBars() {
-  drawBar(78 + UI_DX, 318, T(S_BAR_FOOD), pet.fullness);
-  drawBar(244 + UI_DX, 318, T(S_BAR_JOY), pet.joy);
-  drawBar(78 + UI_DX, 346, T(S_BAR_ENE), pet.energy);
-  drawBar(244 + UI_DX, 346, T(S_BAR_HYG), pet.hygiene);
+  drawNeedArc(198, 218, 187, pet.fullness, SPR_ICON_FOOD);   // izquierda arriba
+  drawNeedArc(162, 142, 173, pet.hygiene, SPR_ICON_CLEAN);   // izquierda abajo
+  drawNeedArc(342, 322, 353, pet.joy, SPR_ICON_PLAY);        // derecha arriba
+  drawNeedArc(18, 38, 7, pet.energy, SPR_ICON_LIGHT);        // derecha abajo
 }
 
 // Separacion entre la etiqueta y su barra en la fila de necesidades. Estaba fija

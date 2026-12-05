@@ -48,7 +48,7 @@ void MovesPage::draw(Arduino_GFX* g, const Species& s, uint8_t level, const char
     mText(g, 233, 56, head, 2, M_BLUE, true);
     mHint(g, 76, "Tap a move to edit");
     for (int i = 0; i < 4; i++) moveCard(g, slotRect(i), cur[i], false, nullptr);
-    mDots(g, 4, 0, 374);                       // the page to the LEFT of the profile page
+    mDots(g, 5, 1, 374);                       // the page to the LEFT of the profile page
     mHint(g, 398, "BACK");
   } else {
     snprintf(head, sizeof head, "REPLACE MOVE %d", slot_ + 1);

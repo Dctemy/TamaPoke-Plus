@@ -238,18 +238,18 @@ TEST(tick, descuido_cuenta_una_vez_por_hora) {
   CHECK_EQ(p.careMistakes, (uint8_t)2);
 }
 
-// regresion v1.4: el descuido restaba 3 de vinculo cada 30 min y era imposible
-// recuperarlo; ahora resta 1 y nunca lo deja en 0
-TEST(tick, descuido_enfria_el_vinculo_sin_arrasarlo) {
+// Plus 1.1: cada descuido de cuidado resta 5 de vinculo (primero la parte de cuidados, luego la de metas)
+TEST(tick, descuido_resta_5_de_vinculo) {
   Pet p;
   makePet(p, 4);
   p.bond = 50;
   setStats(p, 0, 0, 0, 0);
   advance(p, 1);
-  CHECK_EQ(p.bond, (uint8_t)49);
-  p.bond = 1;
+  CHECK_EQ(p.bond, (uint8_t)45);
+  p.bond = 2; p.goalBond = 10;
   advance(p, 61);
-  CHECK_MSG(p.bond == 1, "el vinculo no cae por debajo de 1");
+  CHECK_EQ(p.bond, (uint8_t)0);
+  CHECK_EQ(p.goalBond, (uint8_t)7);
 }
 
 TEST(tick, buen_cuidado_12h_forja_defensa) {
@@ -944,4 +944,100 @@ TEST(save, el_autoguardado_se_marca_y_se_vuelca) {
   CHECK_MSG(p.savePending(), "cada 5 ticks queda un guardado pendiente");
   p.flushSave();
   CHECK(!p.savePending());
+}
+
+// ---------------------------------------------------------------- caminar y vinculo (Plus 1.1)
+TEST(walk, el_vinculo_suma_cuidados_y_metas_semanales) {
+  Pet p; makePet(p, 25);
+  p.bond = 30; p.goalBond = 10;
+  CHECK_EQ(p.totalBond(), (uint8_t)40);
+  p.addGoalBond(100);
+  CHECK_EQ(p.goalBond, (uint8_t)50);                  // la parte de metas llega a 50
+  p.bond = 50;
+  CHECK_EQ(p.totalBond(), (uint8_t)100);
+}
+TEST(walk, caminar_no_toca_el_vinculo) {
+  Pet p; makePet(p, 25);
+  p.bond = 20; p.goalBond = 0;
+  p.addSteps(3000);
+  CHECK_EQ(p.bond, (uint8_t)20);
+  CHECK_EQ(p.goalBond, (uint8_t)0);
+  CHECK_EQ(p.walkSteps, (uint32_t)3000);
+}
+TEST(walk, un_descuido_resta_5_de_vinculo) {
+  Pet p; makePet(p, 25);
+  p.bond = 12; p.goalBond = 20;
+  p.loseBond(5);
+  CHECK_EQ(p.bond, (uint8_t)7); CHECK_EQ(p.goalBond, (uint8_t)20);   // primero se gasta lo de cuidados
+  p.bond = 2;
+  p.loseBond(5);
+  CHECK_EQ(p.bond, (uint8_t)0); CHECK_EQ(p.goalBond, (uint8_t)17);   // el resto sale de las metas
+  p.bond = 0; p.goalBond = 3;
+  p.loseBond(5);
+  CHECK_EQ(p.totalBond(), (uint8_t)0);                // nunca por debajo de cero
+}
+TEST(walk, el_huevo_no_cuenta_pasos) {
+  mockNvsReset(); mockSetMillis(0);
+  Pet p; p.begin();
+  p.addSteps(5000);
+  CHECK_EQ(p.walkSteps, (uint32_t)0);
+}
+TEST(walk, los_pasos_y_las_metas_persisten) {
+  Pet p; makePet(p, 25);
+  p.addSteps(700); p.goalBond = 20; p.bond = 33;
+  p.rename("WALKER");   // rename guarda todo el estado
+  Pet q; q.begin();
+  CHECK_EQ(q.walkSteps, (uint32_t)700);
+  CHECK_EQ(q.goalBond, (uint8_t)20);
+  CHECK_EQ(q.bond, (uint8_t)33);
+}
+// una mascota nueva con ese vinculo, todo al 100 %, y sin cacas durante los minutos que se avanzan
+static Pet &aged(Pet &p, uint8_t bond, uint32_t minutes) {
+  makePet(p, 25);
+  p.bond = bond > 50 ? 50 : bond; p.goalBond = bond > 50 ? bond - 50 : 0;   // "bond" here is the TOTAL bond
+  setStats(p, 100, 100, 100, 100);
+  for (uint32_t i = 0; i < minutes; i++) { p.poops = 0; advance(p, 1); }
+  return p;
+}
+TEST(walk, un_vinculo_alto_frena_la_bajada_de_comida) {
+  Pet a; aged(a, 0, 30);
+  int da = 100 - a.fullness;
+  Pet b; aged(b, 100, 30);
+  int db = 100 - b.fullness;
+  CHECK_EQ(da, 60);                    // -2 por minuto como siempre
+  CHECK(db >= 40 && db <= 44);         // un 30 % menos: 42
+}
+TEST(walk, el_vinculo_frena_tambien_alegria_y_limpieza) {
+  Pet a; aged(a, 0, 20);
+  int ja = 100 - a.joy, ha = 100 - a.hygiene;
+  Pet b; aged(b, 100, 20);
+  int jb = 100 - b.joy, hb = 100 - b.hygiene;
+  CHECK(hb < ha);                      // (alguna caca aleatoria puede colarse en un tick: solo se compara)
+  CHECK(jb < ja || ja == 0);
+  CHECK(jb * 100 <= ja * 80 + 100);
+}
+TEST(walk, medio_vinculo_frena_la_mitad) {
+  Pet a; aged(a, 50, 30);
+  int d = 100 - a.fullness;            // 30 minutos * 2 * 0,85 = 51
+  CHECK(d >= 49 && d <= 53);
+}
+TEST(walk, sin_vinculo_nada_cambia) {
+  Pet a; makePet(a, 25); a.bond = 0; a.goalBond = 0; setStats(a, 100, 100, 100, 100);
+  advance(a, 10);
+  CHECK_EQ(a.fullness, (uint8_t)80);   // 100 - 10 * 2
+}
+TEST(train, velocidad_defensa_y_peso) {
+  Pet p; makePet(p, 25);
+  p.trSpe = p.trDef = 0; p.weight = 40; setStats(p, 80, 50, 80, 100);
+  uint8_t s = p.trainSpeed(20);
+  CHECK_EQ(s, (uint8_t)10);
+  CHECK_EQ(p.trSpe, (uint8_t)10);
+  uint8_t d = p.trainDefense(30);
+  CHECK_EQ(d, (uint8_t)10);
+  CHECK_EQ(p.trDef, (uint8_t)10);
+  CHECK(p.weight < 40);
+  uint8_t w0 = p.weight;
+  uint8_t burned = p.trainWeight(10);
+  CHECK_EQ(burned, (uint8_t)(w0 - p.weight));
+  p.trSpe = 99; CHECK_EQ(p.trainSpeed(40), (uint8_t)1);   // lo que cabe, no lo anunciado
 }

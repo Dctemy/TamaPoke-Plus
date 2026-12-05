@@ -8,6 +8,30 @@ Updating from the [web installer](https://dctemy.github.io/TamaPoke-Plus/web/)
 
 ## [Unreleased]
 
+## [Plus 1.1] - 2026-12-05
+
+### Added
+
+- **Training minigames:** the pokeball button on the main screen (the old catch-the-ball game is gone) opens the TRAIN menu with one game per stat: SPEED (whack-a-mole with Pokémon on a bright target), DEFENSE (keep the ball from the ground, drag to move) and STRENGTH (punch bag, or shake the device). Best scores are saved.
+- **Walk tab** (next to Moves): pedometer that counts only real walking (QMI8658 IMU), finds items every few hundred steps and builds bond.
+- **Battery-friendly step counting:** the motion sensor is sampled ~7 times a second while the device lies still and ~25 times a second only once it moves.
+- **More sensitive pedometer:** soft walking (bag, pocket) counts; three steady steps start counting. The Walk page shows a live sensor readout (`idle`/`move`, motion in g, bumps seen).
+- **Bond = care + weekly goals:** daily care builds up to 50 bond points, and hitting the weekly walking goal (15,000 steps, Monday to Sunday) adds 10 more, up to 50. Full bond slows food, joy and hygiene by up to 30%, also while the device is off. Every care slip-up costs 5 bond points. Existing care bond above 50 is trimmed to 50.
+- **Web installer:** step 4 downloads a backup of the save (NVS) and restores one.
+- **Sprite size:** the pet is zoomed by its visible body, not its canvas, so sprites on large transparent canvases (Aerodactyl, ...) are no longer tiny.
+- **Intro:** Professor Tamapoke (pixel art, 17x24 sprite supplied by the project owner) greets you, asks your name and lets you pick a Gen 1 starter from three type-coloured eggs (grass, fire, water), with music.
+- **Type backgrounds:** the main screen now shows a pixel-art scene chosen by the pet's type (forest, volcano, lake, storm plain, canyon, ice, crystal dusk, graveyard, swamp, sky cliffs, arena, meadow), each with a small slow animation (no flashing). The settings screen has a `BG:` button to pick any scene by hand or return to AUTO.
+- **Touch:** buttons accept taps up to 10 px outside the drawn shape, the four battle pills pick the nearest one, and a tap is resolved at the average of the finger samples instead of the first one.
+- **Main screen layout:** the pet is centred lower, the cream panel is smaller, and the four needs are thin arcs along the edge (food/hygiene left, joy/energy right) with their icons on the same curve. Header text and arcs have a 1 px outline so they stay readable on every scene.
+- **Battles are free:** wild and gym fights no longer cost energy, and you can battle while the pet sleeps (only training and the care buttons stay off).
+- **Wild battles swap in your next healthy party member** when the active one faints (gym fights already did).
+- **Original music:** battle theme, victory fanfare and intro tune composed for this project and synthesised in firmware (`musicsynth.h`, `tools/compose_music.py`).
+
+### Changed
+
+- The music pack and `tools/make_music.py` are gone; the web installer no longer has a music option.
+- Card pages are now Walk, Moves, Profile, Stats, Progress.
+
 ## [Plus 1.0] - 2026-12-02
 
 Fork of TamaPoke v1.22 (socquique/TamaPoke).

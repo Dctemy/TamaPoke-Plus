@@ -32,8 +32,8 @@ void audioSetSleeping(bool sleeping);  // dormida: amplificador apagado
 bool audioBusy();                      // un efecto pedido en reposo aun puede estar sonando: no dormir la CPU
 void audioSetIdle(bool idle);          // sin uso reciente: amplificador apagado (un efecto lo enciende 4 s)
 
-// ---- musica (PCM de 8 bits sin signo, 16 kHz, mono, en /music/ del almacenamiento; ver tools/make_music.py) ----
-enum Music : uint8_t { MUS_BATTLE = 0, MUS_WIN, MUS_COUNT };
-void musicPlay(uint8_t track, bool loop);  // no bloquea: la tarea de audio carga el fichero a PSRAM y lo reproduce
+// ---- musica: tema de combate y fanfarria de victoria, sintetizados (tools/compose_music.py) ----
+enum Music : uint8_t { MUS_BATTLE = 0, MUS_WIN, MUS_INTRO, MUS_COUNT };
+void musicPlay(uint8_t track, bool loop);  // no bloquea: la tarea de audio la sintetiza
 void musicStop();
 bool musicPlaying();

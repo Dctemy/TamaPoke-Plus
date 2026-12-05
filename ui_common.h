@@ -29,7 +29,20 @@ static const char* const kTypeName[bt::T_COUNT] = {"NORMAL", "FIRE", "WATER", "E
   "POISON", "GROUND", "FLYING", "PSYCHIC", "BUG", "ROCK", "GHOST", "DRAGON", "STEEL", "DARK"};
 
 struct R { int x, y, w, h; };
-inline bool inR(const R& r, int x, int y) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; }
+// hit test with a 10 px margin around the drawn rectangle: fingers are bigger than the 30 px pills
+constexpr int kHitSlop = 10;
+inline bool inR(const R& r, int x, int y) { return x >= r.x - kHitSlop && x < r.x + r.w + kHitSlop && y >= r.y - kHitSlop && y < r.y + r.h + kHitSlop; }
+// index of the rectangle nearest to the point (0 if inside), or -1 if none is within the margin: for buttons that sit close together
+inline int nearestR(const R* rs, int n, int x, int y, int slop = 14) {
+  int best = -1; long bd = (long)slop * slop * 2 + 1;
+  for (int i = 0; i < n; i++) {
+    int dx = x < rs[i].x ? rs[i].x - x : (x >= rs[i].x + rs[i].w ? x - (rs[i].x + rs[i].w - 1) : 0);
+    int dy = y < rs[i].y ? rs[i].y - y : (y >= rs[i].y + rs[i].h ? y - (rs[i].y + rs[i].h - 1) : 0);
+    long d = (long)dx * dx + (long)dy * dy;
+    if (d < bd) { bd = d; best = i; }
+  }
+  return best;
+}
 
 inline void backdrop(Arduino_GFX* g) {
   g->fillRect(0, 0, 466, 120, C_SKY);  g->fillRect(0, 120, 466, 40, C_HORIZON);

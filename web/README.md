@@ -1,6 +1,6 @@
 # TamaPoke Plus web installer
 
-A one-click page that flashes the firmware and loads the sprite packs (and optionally music) from the browser
+A one-click page that flashes the firmware and loads the sprite packs from the browser
 (Chrome/Edge), with no Arduino or drivers. It uses [ESP Web Tools](https://esphome.github.io/esp-web-tools/) to
 flash and **Web Serial** to send files to the board's storage with the firmware's `PUT` protocol (the same one as
 `tools/send_sd.py`).
@@ -14,7 +14,6 @@ flash and **Web Serial** to send files to the board's storage with the firmware'
   Do **not** point the manifest at a merged image: it overwrites the NVS with `0xFF` and wipes the save. (**generated**)
 - `packs/index.json` + `packs/region0..4.pack` - one sprite pack per region (Kanto, Johto, Hoenn, Sinnoh, Unova;
   normal + shiny; Kanto also carries `thumbs.bin`). **Generated** by `tools/build_web.py`.
-- `packs/music.pack` - only if you build it yourself (see below); not published.
 
 A pack is `"TPAK"`, u32 count, count x (u16 path length, path, u32 size), then the files back to back.
 
@@ -24,11 +23,9 @@ After changing the firmware or the sprites:
 
 ```bash
 # Arduino IDE 2: Sketch > Export Compiled Binary   (or: bash tools/build_web.sh, with arduino-cli)
-python3 tools/build_web.py --version "Plus 1.1" --no-music
+python3 tools/build_web.py --version "Plus 1.1"
 ```
 
-`--no-music` is for the public build. Without it, and with `music/battle.pcm` + `music/win.pcm` present (made with
-`tools/make_music.py` from your own files), a "Battle music" option appears, for your own private copy of the page.
 GitHub refuses files over 100 MB; the script warns if a pack gets close.
 
 ## Test locally
@@ -47,6 +44,10 @@ cd web && python3 -m http.server 8000
 3. **Connect board** (close the step-1 dialog first: only one program can use the port) and **Load selected packs**.
    Files already on the board with the same size are skipped.
 4. Restart with the PWR button.
+
+Optional, in the page's step 4 ("Save data"): **Download save** writes the board's save area (NVS, `0x9000`, 20 KB) to a
+`tamapoke-save-YYYYMMDD-HHMM.bin` file, and **Restore from file** writes such a file back after a size check and a
+confirmation. It uses esptool-js over Web Serial, so close any other program using the port first.
 
 ## Deploy (GitHub Pages)
 

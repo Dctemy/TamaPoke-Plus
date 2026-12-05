@@ -78,6 +78,7 @@ public:
   uint16_t lastMilestone = 0;  // hito de racha ya celebrado
   uint16_t gameHi = 0;     // record del minijuego (del jugador)
   uint16_t strHi = 0;      // record de golpes al saco
+  uint32_t walkSteps = 0;  // pasos andados con ESTE bicho (se reinicia al nacer otro)
 
   void begin();                 // carga estado de NVS (o crea el primer huevo)
   void update(uint32_t nowMs);  // llamar en cada loop()
@@ -91,6 +92,21 @@ public:
   }
   void playResult(uint16_t fullScore);  // recompensa del minijuego (entrena VEL)
   uint8_t trainStrength(uint16_t hits);  // saco de entrenamiento (entrena FUE)
+  // minijuegos de entrenamiento (score = lo que anota cada juego, ver minigames.h); devuelven lo que entro de verdad
+  uint8_t trainSpeed(uint16_t score);    // VEL: golpea los topos
+  uint8_t trainDefense(uint16_t score);  // DEF: no dejes caer la pelota
+  uint8_t trainWeight(uint16_t score);   // PESO: equilibrio; devuelve los puntos de peso quemados
+  // caminar: cada STEPS_PER_BOND pasos suben 1 el vinculo; un vinculo alto frena el hambre, el aburrimiento y la suciedad
+  void addSteps(uint32_t n);
+  // Bond = care part (`bond`, up to 50: daily care) + goal part (`goalBond`, up to 50: weekly step goals).
+  // The total slows food/joy/hygiene by up to 30 %. Every care slip-up costs SLIP_BOND_LOSS points.
+  static constexpr uint8_t CARE_BOND_MAX = 50, GOAL_BOND_MAX = 50, SLIP_BOND_LOSS = 5;
+  uint8_t goalBond = 0;
+  uint8_t totalBond() const { unsigned t = (unsigned)bond + goalBond; return (uint8_t)(t > 100 ? 100 : t); }
+  void addGoalBond(uint8_t n);
+  void loseBond(uint8_t n);
+  static constexpr uint16_t STEPS_PER_BOND = 300;   // 100 de vinculo = 30.000 pasos
+  static constexpr uint8_t BOND_SLOWDOWN_PCT = 30;  // con el vinculo al maximo, las necesidades bajan un 30 % mas despacio
 
   // stats de combate: base real de gen 1 x genes + nivel + entrenamiento
   uint16_t atkStat() const;
@@ -191,6 +207,9 @@ private:
   uint16_t goodTicks = 0;  // racha bien cuidado: forja la DEF
   uint32_t ceremonyUntil = 0;
   uint8_t bondToday = 0;       // tope diario de subida de vinculo
+  uint16_t stepAcc = 0;        // pasos aun sin convertir en vinculo
+  uint16_t decayAcc[3] = {0, 0, 0};  // resto fraccionario del descenso de comida / alegria / limpieza
+  uint8_t bondScale(uint8_t amount, uint8_t which);  // 'amount' reducido segun el vinculo (acumula las fracciones)
   uint32_t medalUntil = 0;     // celebracion de medalla en pantalla
   uint32_t milestoneUntil = 0; // celebracion de hito de racha
 

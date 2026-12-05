@@ -93,6 +93,7 @@ void PmdMon::unload() {
     a.w = a.h = a.frames = a.base = 0;
     a.data = nullptr;
   }
+  fitS = 0;
   loaded = false;
 }
 

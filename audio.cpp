@@ -4,9 +4,8 @@
 #include <Wire.h>
 #include <ESP_I2S.h>
 #include <Preferences.h>
-#include <FS.h>
-#include <SD_MMC.h>
-#include <LittleFS.h>
+#include "musicsynth.h"
+#include "songs.h"
 
 #if HAS_AUDIO
 
@@ -155,71 +154,34 @@ static void playTone(uint16_t f, uint16_t ms) {
   }
 }
 
-// ---- musica: el fichero entero se carga a PSRAM (1,4 MB para 90 s) y se reproduce desde ahi ----
-static const char *const MUS_FILE[MUS_COUNT] = {"/mons/battle.pcm", "/mons/win.pcm"};
+// ---- musica: sintetizada (musicsynth.h + songs.h), sin ficheros ni PSRAM ----
+static const msyn::Song *const SONGS[MUS_COUNT] = {&SONG_BATTLE, &SONG_WIN, &SONG_INTRO};
 static volatile uint8_t gMusWant = 0xFF;  // pista pedida (0xFF = ninguna)
 static volatile bool gMusLoop = false;
 static uint8_t gMusCur = 0xFF;
-static uint8_t *gMusBuf = nullptr;
-static uint32_t gMusLen = 0, gMusPos = 0;
+static msyn::Player gPlayer;
+static int16_t gMusMono[256];
 static int16_t gMusOut[256 * 2];
 
-static void musFree() {
-  if (gMusBuf) { free(gMusBuf); gMusBuf = nullptr; }
-  gMusLen = gMusPos = 0;
-}
-
-static bool musLoad(uint8_t t) {
-  File f = SD_MMC.open(MUS_FILE[t], FILE_READ);   // la SD o, en la 1.75C, la flash: se prueba uno y luego el otro
-  if (!f) f = LittleFS.open(MUS_FILE[t], "r");
-  if (!f) return false;
-  size_t n = f.size();
-  if (n < 1024 || n > 3 * 1024 * 1024) { f.close(); return false; }
-  uint8_t *b = (uint8_t *)ps_malloc(n);
-  if (!b) { f.close(); return false; }
-  size_t got = 0;
-  while (got < n) {
-    size_t r = f.read(b + got, (n - got) > 8192 ? 8192 : (n - got));
-    if (r == 0) break;
-    got += r;
-    vTaskDelay(1);                                 // deja respirar al resto de tareas
-  }
-  f.close();
-  if (got != n) { free(b); return false; }
-  gMusBuf = b; gMusLen = (uint32_t)n; gMusPos = 0;
-  return true;
-}
-
-// un paso de musica: carga/descarga si cambio la pista pedida y escribe un bloque de 256 muestras
+// un paso de musica: arranca/para si cambio la pista pedida y escribe un bloque de 256 muestras
 static void musicStep() {
   uint8_t want = gMusWant;
-  if (!gOn || gSleeping) { musFree(); gMusCur = 0xFF; gMusWant = 0xFF; return; }
+  if (!gOn || gSleeping) { gPlayer.stop(); gMusCur = 0xFF; gMusWant = 0xFF; return; }
   if (want != gMusCur) {
-    musFree();
     gMusCur = want;
-    if (want != 0xFF && !musLoad(want)) { gMusCur = 0xFF; gMusWant = 0xFF; }
+    if (want == 0xFF) gPlayer.stop(); else gPlayer.start(SONGS[want], gMusLoop);
     return;
   }
-  if (!gMusBuf) return;
-  if (gMusPos >= gMusLen) {
-    if (gMusLoop) gMusPos = 0;
-    else { musFree(); gMusCur = 0xFF; gMusWant = 0xFF; return; }
-  }
-  uint32_t n = gMusLen - gMusPos;
-  if (n > 256) n = 256;
-  const int16_t gain = (int16_t)(sfxAmp(gVol) / 80);
-  for (uint32_t i = 0; i < n; i++) {
-    int16_t s = (int16_t)(((int)gMusBuf[gMusPos + i] - 128) * gain);
-    gMusOut[i * 2] = s; gMusOut[i * 2 + 1] = s;
-  }
-  gMusPos += n;
-  i2s.write((uint8_t *)gMusOut, n * 4);            // bloquea ~16 ms: es el ritmo de la reproduccion
+  if (!gPlayer.active()) { gMusCur = 0xFF; gMusWant = 0xFF; return; }
+  gPlayer.render(gMusMono, 256, (int16_t)(sfxAmp(gVol) * 3 / 4));
+  for (int i = 0; i < 256; i++) { gMusOut[i * 2] = gMusMono[i]; gMusOut[i * 2 + 1] = gMusMono[i]; }
+  i2s.write((uint8_t *)gMusOut, 256 * 4);          // bloquea ~16 ms: es el ritmo de la reproduccion
 }
 
 static void audioTask(void *) {
   uint8_t id;
   for (;;) {
-    bool music = gMusWant != 0xFF || gMusBuf;
+    bool music = gMusWant != 0xFF || gPlayer.active();
     if (xQueueReceive(gQ, &id, music ? 0 : portMAX_DELAY)) {
       if (gOn && !gSleeping && gReady && id < SFX_COUNT) {
         const SfxDef &d = SFX[id];
@@ -286,7 +248,7 @@ void musicStop() {
   gMusWant = 0xFF;
   if (gQ) { uint8_t wake = 0xFF; xQueueSend(gQ, &wake, 0); }
 }
-bool musicPlaying() { return gMusBuf != nullptr && gMusCur != 0xFF; }
+bool musicPlaying() { return gPlayer.active() && gMusCur != 0xFF; }
 
 void audioSetEnabled(bool on) {
   gOn = on;
